@@ -1,6 +1,6 @@
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Role {
     Leader,
     Candidate,
@@ -34,4 +34,34 @@ pub struct RaftNode {
 
     // max ticks to wait without a leader heartbeat before becoming a candidate
     election_timeout: u64,
+}
+
+impl RaftNode {
+    pub fn new(id: NodeId, election_timeout: u64) -> Self {
+        Self {
+            id,
+            role: Role::Follower,
+            current_term: Term(0),
+            voted_for: None,
+            commit_index: LogIndex(0),
+            last_applied: LogIndex(0),
+            log: Vec::new(),
+            election_elapsed: 0,
+            election_timeout,
+        }
+    }
+
+    pub fn tick(&mut self) {
+        if self.role == Role::Leader {
+            return;
+        }
+
+        self.election_elapsed += 1;
+        if self.election_elapsed >= self.election_timeout {
+            self.election_elapsed = 0;
+            self.role = Role::Candidate;
+            self.current_term = Term(self.current_term.0 + 1);
+            self.voted_for = Some(self.id);
+        }
+    }
 }
