@@ -95,6 +95,26 @@ impl RaftNode {
         self.role = Role::Candidate;
         self.current_term = Term(self.current_term.0 + 1);
         self.voted_for = Some(self.id);
+
+        let last_log_index = self.last_log_index();
+        let last_log_term = self.last_log_term();
+
+        // for every peer, create a separate RequestVote RPC and push it into outbox
+        for peer in self.peers.iter().copied() {
+            if peer == self.id {
+                continue;
+            }
+
+            self.outbox.push(Message {
+                from: self.id,
+                to: peer,
+                term: self.current_term,
+                kind: MessageKind::RequestVote {
+                    last_log_index,
+                    last_log_term,
+                },
+            });
+        }
     }
 
     // leader runs it to let nodes know it's alive
