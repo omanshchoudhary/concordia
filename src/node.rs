@@ -157,4 +157,8 @@ impl RaftNode {
             Term(0)
         }
     }
+
+    pub fn take_messages(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.outbox) // returns all the messages of this node and empties its outbox
+    }
 }
