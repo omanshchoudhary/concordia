@@ -1,4 +1,4 @@
-use crate::types::{Entry, LogIndex, NodeId, Term};
+use crate::types::{Entry, LogIndex, Message, NodeId, Term};
 
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -13,6 +13,12 @@ enum Role {
 pub struct RaftNode {
     id: NodeId,
     role: Role,
+
+    // other nodes in the cluster
+    peers: Vec<NodeId>,
+
+    // messages waiting to be sent, a central controller delivers them to other nodes
+    outbox: Vec<Message>,
 
     // node's own term
     current_term: Term,
@@ -37,10 +43,12 @@ pub struct RaftNode {
 }
 
 impl RaftNode {
-    pub fn new(id: NodeId, election_timeout: u64) -> Self {
+    pub fn new(id: NodeId, peers: Vec<NodeId>, election_timeout: u64) -> Self {
         Self {
             id,
             role: Role::Follower,
+            peers,
+            outbox: Vec::new(),
             current_term: Term(0),
             voted_for: None,
             commit_index: LogIndex(0),
