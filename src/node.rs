@@ -72,4 +72,20 @@ impl RaftNode {
             self.voted_for = Some(self.id);
         }
     }
+
+    pub fn last_log_index(&self) -> LogIndex {
+        if let Some(entry) = self.log.last() {
+            entry.index
+        } else {
+            LogIndex(0)
+        }
+    }
+
+    pub fn last_log_term(&self) -> Term {
+        if let Some(entry) = self.log.last() {
+            entry.term
+        } else {
+            Term(0)
+        }
+    }
 }
