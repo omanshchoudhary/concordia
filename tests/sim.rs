@@ -9,6 +9,7 @@ struct Cluster {
 }
 
 impl Cluster {
+    // builds n nodes with ids 0..n, each knowing its peers, and an empty message queue
     fn new(n: u64) -> Self {
         let mut nodes: Vec<RaftNode> = Vec::new();
 
@@ -28,6 +29,19 @@ impl Cluster {
         Self {
             nodes,
             in_flight_messages: Vec::new(),
+        }
+    }
+
+    fn tick_all(&mut self) {
+        for node in self.nodes.iter_mut() {
+            node.tick();
+        }
+    }
+
+    // drains each node's outbox in id order and appends those messages
+    fn collect(&mut self) {
+        for node in self.nodes.iter_mut() {
+            self.in_flight_messages.extend(node.take_messages());
         }
     }
 }
