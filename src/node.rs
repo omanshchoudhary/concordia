@@ -1,4 +1,4 @@
-use crate::types::{Entry, LogIndex, Message, NodeId, Term};
+use crate::types::{Entry, LogIndex, Message, MessageKind, NodeId, Term};
 
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -40,10 +40,21 @@ pub struct RaftNode {
 
     // max ticks to wait without a leader heartbeat before becoming a candidate
     election_timeout: u64,
+
+    // ticks since this leader last sent a heartbeat
+    heartbeat_elapsed: u64,
+
+    // ticks between heartbeats while leader
+    heartbeat_timeout: u64,
 }
 
 impl RaftNode {
-    pub fn new(id: NodeId, peers: Vec<NodeId>, election_timeout: u64) -> Self {
+    pub fn new(
+        id: NodeId,
+        peers: Vec<NodeId>,
+        election_timeout: u64,
+        heartbeat_timeout: u64,
+    ) -> Self {
         Self {
             id,
             role: Role::Follower,
@@ -56,20 +67,57 @@ impl RaftNode {
             log: Vec::new(),
             election_elapsed: 0,
             election_timeout,
+            heartbeat_elapsed: 0,
+            heartbeat_timeout,
         }
     }
 
     pub fn tick(&mut self) {
         if self.role == Role::Leader {
+            self.heartbeat_elapsed += 1;
+            if self.heartbeat_elapsed >= self.heartbeat_timeout {
+                self.heartbeat_elapsed = 0;
+                self.append_entries_empty();
+            }
             return;
         }
 
         self.election_elapsed += 1;
         if self.election_elapsed >= self.election_timeout {
-            self.election_elapsed = 0;
-            self.role = Role::Candidate;
-            self.current_term = Term(self.current_term.0 + 1);
-            self.voted_for = Some(self.id);
+            self.start_election();
+        }
+    }
+
+    // node runs it when no heartbeat from leader for election_timeout ticks
+    pub fn start_election(&mut self) {
+        self.election_elapsed = 0;
+        self.role = Role::Candidate;
+        self.current_term = Term(self.current_term.0 + 1);
+        self.voted_for = Some(self.id);
+    }
+
+    // leader runs it to let nodes know it's alive
+    pub fn append_entries_empty(&mut self) {
+        let prev_log_index = self.last_log_index();
+        let prev_log_term = self.last_log_term();
+        let leader_commit_index = self.commit_index;
+
+        // for every peer, create a separate append entries message with an empty list
+        for peer in self.peers.iter().copied() {
+            if peer == self.id {
+                continue;
+            }
+            self.outbox.push(Message {
+                from: self.id,
+                to: peer,
+                term: self.current_term,
+                kind: MessageKind::AppendEntries {
+                    prev_log_index,
+                    prev_log_term,
+                    entries: Vec::new(),
+                    leader_commit_index,
+                },
+            });
         }
     }
 
