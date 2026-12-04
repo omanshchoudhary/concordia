@@ -1,4 +1,5 @@
-use crate::types::{Entry, LogIndex, Message, MessageKind, NodeId, Term};
+use crate::message::{Message, MessageKind};
+use crate::types::{Entry, LogIndex, NodeId, Term};
 
 #[derive(Debug, PartialEq)]
 enum Role {
