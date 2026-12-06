@@ -1,5 +1,5 @@
 use concordia::message::Message;
-use concordia::node::RaftNode;
+use concordia::node::{RaftNode, Role};
 use concordia::types::NodeId;
 
 #[derive(Debug)]
@@ -51,5 +51,33 @@ impl Cluster {
         for msg in messages {
             self.nodes[msg.to.0 as usize].react_on(msg);
         }
+    }
+
+    fn snapshot(&self) -> String {
+        self.nodes
+            .iter()
+            .map(|n| {
+                let r = match n.role() {
+                    Role::Leader => 'L',
+                    Role::Candidate => 'C',
+                    Role::PreCandidate => 'P',
+                    Role::Follower => 'F',
+                };
+                format!("{}:{}{}", n.id().0, r, n.current_term().0)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[test]
+fn first_run() {
+    let mut cluster = Cluster::new(5);
+    for tick in 1..=50 {
+        cluster.tick_all();
+        cluster.collect();
+        let in_flight = cluster.in_flight_messages.len();
+        cluster.deliver_all();
+        println!("tick {tick:>2} | {} | msgs {in_flight}", cluster.snapshot());
     }
 }

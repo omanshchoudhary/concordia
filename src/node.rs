@@ -1,8 +1,8 @@
 use crate::message::{Message, MessageKind};
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
-#[derive(Debug, PartialEq)]
-enum Role {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
     Leader,
     Candidate,
     PreCandidate,
@@ -164,5 +164,17 @@ impl RaftNode {
 
     pub fn take_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.outbox) // returns all the messages of this node and empties its outbox
+    }
+
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    pub fn current_term(&self) -> Term {
+        self.current_term
     }
 }
