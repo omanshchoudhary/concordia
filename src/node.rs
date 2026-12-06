@@ -143,7 +143,59 @@ impl RaftNode {
     }
 
     pub fn react_on(&mut self, message: Message) {
-        // empty body
+        match message.kind {
+            MessageKind::RequestVote {
+                last_log_index,
+                last_log_term,
+            } => {
+                // this msg is from an older term, reply no and stop
+                if message.term < self.current_term {
+                    self.outbox.push(Message {
+                        from: self.id,
+                        to: message.from,
+                        term: self.current_term,
+                        kind: MessageKind::RequestVoteResponse {
+                            vote_granted: false,
+                        },
+                    });
+                    return;
+                }
+                // a new election started in a newer term, catch up first
+                else if message.term > self.current_term {
+                    self.current_term = message.term;
+                    self.role = Role::Follower;
+                    self.voted_for = None;
+                }
+
+                // haven't voted this term or already voted for this same candidate
+                let can_vote = self.voted_for.is_none() || self.voted_for == Some(message.from);
+
+                // candidate log at least as fresh as mine: higher last term wins, same term needs index >= mine
+                let log_ok = last_log_term > self.last_log_term()
+                    || (last_log_term == self.last_log_term()
+                        && last_log_index >= self.last_log_index());
+
+                // both conditions must be met for the vote to be granted
+                let grant = can_vote && log_ok;
+
+                if grant {
+                    self.voted_for = Some(message.from);
+                    self.election_elapsed = 0;
+                }
+
+                self.outbox.push(Message {
+                    from: self.id,
+                    to: message.from,
+                    term: self.current_term,
+                    kind: MessageKind::RequestVoteResponse {
+                        vote_granted: grant,
+                    },
+                });
+            }
+            MessageKind::RequestVoteResponse { .. } => {}
+            MessageKind::AppendEntries { .. } => {}
+            MessageKind::AppendEntriesResponse { .. } => {}
+        }
     }
 
     pub fn last_log_index(&self) -> LogIndex {
