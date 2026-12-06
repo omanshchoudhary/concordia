@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::message::{Message, MessageKind};
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
@@ -17,6 +19,9 @@ pub struct RaftNode {
 
     // other nodes in the cluster
     peers: Vec<NodeId>,
+
+    // peers that granted this node's vote in the current election
+    votes_received: BTreeSet<NodeId>,
 
     // messages waiting to be sent, a central controller delivers them to other nodes
     outbox: Vec<Message>,
@@ -60,6 +65,7 @@ impl RaftNode {
             id,
             role: Role::Follower,
             peers,
+            votes_received: BTreeSet::new(),
             outbox: Vec::new(),
             current_term: Term(0),
             voted_for: None,
@@ -95,6 +101,14 @@ impl RaftNode {
         self.role = Role::Candidate;
         self.current_term = Term(self.current_term.0 + 1);
         self.voted_for = Some(self.id);
+        self.votes_received.clear();
+        self.votes_received.insert(self.id);
+
+        // A single-node cluster wins with its own vote.
+        if self.votes_received.len() >= self.quorum_size() {
+            self.become_leader();
+            return;
+        }
 
         let last_log_index = self.last_log_index();
         let last_log_term = self.last_log_term();
@@ -192,10 +206,46 @@ impl RaftNode {
                     },
                 });
             }
-            MessageKind::RequestVoteResponse { .. } => {}
+            MessageKind::RequestVoteResponse { vote_granted } => {
+                // voter already moved to a newer term (another candidate reached it first), so i'm stale, step down
+                if message.term > self.current_term {
+                    self.current_term = message.term;
+                    self.role = Role::Follower;
+                    self.voted_for = None;
+                    self.votes_received.clear();
+                    self.election_elapsed = 0;
+                    return;
+                }
+
+                // ignore if election already over, reply from an older election, or sender isn't in the cluster
+                if self.role != Role::Candidate
+                    || message.term < self.current_term
+                    || !self.peers.contains(&message.from)
+                {
+                    return;
+                }
+
+                // count the yes, majority including my own vote makes me leader
+                if vote_granted {
+                    self.votes_received.insert(message.from);
+                    if self.votes_received.len() >= self.quorum_size() {
+                        self.become_leader();
+                    }
+                }
+            }
             MessageKind::AppendEntries { .. } => {}
             MessageKind::AppendEntriesResponse { .. } => {}
         }
+    }
+
+    fn become_leader(&mut self) {
+        self.role = Role::Leader;
+        self.heartbeat_elapsed = 0;
+        self.append_entries_empty();
+    }
+
+    fn quorum_size(&self) -> usize {
+        (self.peers.len() + 1) / 2 + 1
     }
 
     pub fn last_log_index(&self) -> LogIndex {
