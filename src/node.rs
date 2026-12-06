@@ -142,6 +142,10 @@ impl RaftNode {
         }
     }
 
+    pub fn react_on(&mut self, message: Message) {
+        // empty body
+    }
+
     pub fn last_log_index(&self) -> LogIndex {
         if let Some(entry) = self.log.last() {
             entry.index

@@ -27,7 +27,7 @@ by deterministic simulation.
 
 ```rust
 impl RaftNode {
-    fn step(&mut self, msg: Message);
+    fn react_on(&mut self, msg: Message);
     fn tick(&mut self);
     fn ready(&mut self) -> Ready;
     fn advance(&mut self, ready: Ready);

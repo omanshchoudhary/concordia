@@ -44,4 +44,12 @@ impl Cluster {
             self.in_flight_messages.extend(node.take_messages());
         }
     }
+
+    // send all messages from in_flight_messages to their destination nodes
+    fn deliver_all(&mut self) {
+        let messages = std::mem::take(&mut self.in_flight_messages); // take all in-flight messages, leaving the list empty
+        for msg in messages {
+            self.nodes[msg.to.0 as usize].react_on(msg);
+        }
+    }
 }
