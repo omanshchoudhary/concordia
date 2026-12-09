@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::message::{Message, MessageKind};
+use crate::node::Role::{Candidate, Follower};
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +157,20 @@ impl RaftNode {
         }
     }
 
+    fn step_down_with_term_update(&mut self, term: Term) {
+        self.current_term = term;
+        self.role = Role::Follower;
+        self.voted_for = None;
+        self.votes_received.clear();
+        self.election_elapsed = 0;
+    }
+
     pub fn react_on(&mut self, message: Message) {
+        // any message from a newer term makes me a follower in that term first
+        if message.term > self.current_term {
+            self.step_down_with_term_update(message.term);
+        }
+
         match message.kind {
             MessageKind::RequestVote {
                 last_log_index,
@@ -173,12 +187,6 @@ impl RaftNode {
                         },
                     });
                     return;
-                }
-                // a new election started in a newer term, catch up first
-                else if message.term > self.current_term {
-                    self.current_term = message.term;
-                    self.role = Role::Follower;
-                    self.voted_for = None;
                 }
 
                 // haven't voted this term or already voted for this same candidate
@@ -207,16 +215,6 @@ impl RaftNode {
                 });
             }
             MessageKind::RequestVoteResponse { vote_granted } => {
-                // voter already moved to a newer term (another candidate reached it first), so i'm stale, step down
-                if message.term > self.current_term {
-                    self.current_term = message.term;
-                    self.role = Role::Follower;
-                    self.voted_for = None;
-                    self.votes_received.clear();
-                    self.election_elapsed = 0;
-                    return;
-                }
-
                 // ignore if election already over, reply from an older election, or sender isn't in the cluster
                 if self.role != Role::Candidate
                     || message.term < self.current_term
@@ -233,7 +231,36 @@ impl RaftNode {
                     }
                 }
             }
-            MessageKind::AppendEntries { .. } => {}
+            MessageKind::AppendEntries {
+                prev_log_index,
+                prev_log_term,
+                entries,
+                leader_commit_index,
+            } => {
+                // leader is from the past and has to be declined
+                if message.term < self.current_term {
+                    self.outbox.push(Message {
+                        from: self.id,
+                        to: message.from,
+                        term: self.current_term,
+                        kind: MessageKind::AppendEntriesResponse { accepted: false },
+                    });
+                    return;
+                }
+
+                // a real leader exists in my term, reset the timer and give up any candidacy
+                self.election_elapsed = 0;
+                if self.role == Role::Candidate {
+                    self.role = Role::Follower;
+                }
+
+                self.outbox.push(Message {
+                    from: self.id,
+                    to: message.from,
+                    term: self.current_term,
+                    kind: MessageKind::AppendEntriesResponse { accepted: true },
+                });
+            }
             MessageKind::AppendEntriesResponse { .. } => {}
         }
     }
