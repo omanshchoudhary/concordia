@@ -50,7 +50,7 @@ impl RaftNode {
 
         // a real leader exists in my term, reset the timer and give up any candidacy
         self.election_elapsed = 0;
-        if self.role == Role::Candidate {
+        if matches!(self.role, Role::Candidate | Role::PreCandidate) {
             self.role = Role::Follower;
         }
 
