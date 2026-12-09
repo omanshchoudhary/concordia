@@ -121,4 +121,39 @@ impl RaftNode {
     fn quorum_size(&self) -> usize {
         (self.peers.len() + 1) / 2 + 1
     }
+
+    // asks everyone "would you vote for me?" before a real election, changes no term or vote
+    pub(super) fn start_pre_vote(&mut self) {
+        self.election_elapsed = 0;
+        self.role = Role::PreCandidate;
+        self.votes_received.clear();
+        self.votes_received.insert(self.id);
+
+        // A single-node cluster already has its majority.
+        if self.votes_received.len() >= self.quorum_size() {
+            self.start_election();
+            return;
+        }
+
+        let last_log_index = self.last_log_index();
+        let last_log_term = self.last_log_term();
+
+        // for every peer, create a separate PreVote RPC and push it into outbox
+        for peer in self.peers.iter().copied() {
+            if peer == self.id {
+                continue;
+            }
+
+            self.outbox.push(Message {
+                from: self.id,
+                to: peer,
+                // only a proposal, my own term stays the same until a majority says yes and a real election starts
+                term: Term(self.current_term.0 + 1),
+                kind: MessageKind::PreVote {
+                    last_log_index,
+                    last_log_term,
+                },
+            });
+        }
+    }
 }
