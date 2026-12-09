@@ -10,6 +10,8 @@ struct Cluster {
     in_flight_messages: Vec<Message>,
     // nodes that are crashed, they don't tick and every message to them is lost
     down: BTreeSet<NodeId>,
+    // nodes cut off from the network, they keep ticking but nothing gets in or out
+    isolated: BTreeSet<NodeId>,
     // first leader ever seen in each term, a second different one breaks election safety
     leader_of_term: BTreeMap<Term, NodeId>,
 }
@@ -38,6 +40,7 @@ impl Cluster {
             nodes,
             in_flight_messages: Vec::new(),
             down: BTreeSet::new(),
+            isolated: BTreeSet::new(),
             leader_of_term: BTreeMap::new(),
         }
     }
@@ -53,7 +56,11 @@ impl Cluster {
     // drains each node's outbox in id order and appends those messages
     fn collect(&mut self) {
         for node in self.nodes.iter_mut() {
-            self.in_flight_messages.extend(node.take_messages());
+            let outgoing = node.take_messages();
+            if self.isolated.contains(&node.id()) {
+                continue;
+            }
+            self.in_flight_messages.extend(outgoing);
         }
     }
 
@@ -61,7 +68,7 @@ impl Cluster {
     fn deliver_all(&mut self) {
         let messages = std::mem::take(&mut self.in_flight_messages); // take all in-flight messages, leaving the list empty
         for msg in messages {
-            if self.down.contains(&msg.to) {
+            if self.down.contains(&msg.to) || self.isolated.contains(&msg.to) {
                 continue;
             }
             self.nodes[msg.to.0 as usize].react_on(msg);
@@ -86,6 +93,18 @@ impl Cluster {
     fn kill(&mut self, id: NodeId) {
         self.down.insert(id);
         self.nodes[id.0 as usize].take_messages();
+    }
+
+    fn isolate(&mut self, id: NodeId) {
+        self.isolated.insert(id);
+    }
+
+    fn reconnect(&mut self, id: NodeId) {
+        self.isolated.remove(&id);
+    }
+
+    fn node(&self, id: NodeId) -> &RaftNode {
+        &self.nodes[id.0 as usize]
     }
 
     // live nodes that currently believe they are leader
@@ -167,4 +186,47 @@ fn new_leader_after_leader_dies() {
     assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
     assert_ne!(leaders[0].0, old_leader);
     assert!(leaders[0].1 > old_term, "{}", cluster.snapshot());
+}
+
+#[test]
+fn cut_off_node_does_not_disturb_leader() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, term) = cluster.leaders()[0];
+    let cut_off = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != leader)
+        .unwrap();
+
+    cluster.isolate(cut_off);
+    cluster.run(100);
+    assert_eq!(
+        cluster.node(cut_off).current_term(),
+        term,
+        "cut off node bumped its term: {}",
+        cluster.snapshot()
+    );
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+
+    cluster.reconnect(cut_off);
+    cluster.run(30);
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+    assert_eq!(
+        cluster.node(cut_off).role(),
+        Role::Follower,
+        "{}",
+        cluster.snapshot()
+    );
 }
