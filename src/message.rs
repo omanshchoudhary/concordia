@@ -9,6 +9,15 @@ pub enum MessageKind {
     RequestVoteResponse {
         vote_granted: bool,
     },
+
+    PreVote {
+        last_log_index: LogIndex,
+        last_log_term: Term,
+    },
+    PreVoteResponse {
+        vote_granted: bool,
+    },
+
     AppendEntries {
         // the entry just before the new ones, follower must have it with this term
         // e.g. sending 6 and 7 with prev 5 term 3, if follower has it append, else reject

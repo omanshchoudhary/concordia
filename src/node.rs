@@ -115,6 +115,8 @@ impl RaftNode {
             MessageKind::RequestVoteResponse { vote_granted } => {
                 self.handle_request_vote_response(message.from, message.term, vote_granted)
             }
+            MessageKind::PreVote { .. } => {}
+            MessageKind::PreVoteResponse { .. } => {}
             MessageKind::AppendEntries {
                 prev_log_index,
                 prev_log_term,
