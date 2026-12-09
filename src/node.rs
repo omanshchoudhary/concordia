@@ -103,14 +103,18 @@ impl RaftNode {
         }
 
         self.election_elapsed += 1;
+        // on timeout ask for pre-votes first, start_election is called automatically once a majority says yes
         if self.election_elapsed >= self.election_timeout {
-            self.start_election();
+            self.start_pre_vote();
         }
     }
 
     pub fn react_on(&mut self, message: Message) {
-        // any message from a newer term makes me a follower in that term first
-        if message.term > self.current_term {
+        // a newer term makes me a follower in that term first
+        // but a pre-vote request is skipped, its term is only a proposal
+        if message.term > self.current_term
+            && !matches!(message.kind, MessageKind::PreVoteRequest { .. })
+        {
             self.step_down_with_term_update(message.term);
         }
 
@@ -124,8 +128,18 @@ impl RaftNode {
             MessageKind::RequestVoteResponse { vote_granted } => {
                 self.handle_request_vote_response(message.from, message.term, vote_granted)
             }
-            MessageKind::PreVoteRequest { .. } => {}
-            MessageKind::PreVoteResponse { .. } => {}
+            MessageKind::PreVoteRequest {
+                last_log_index,
+                last_log_term,
+            } => self.handle_pre_vote_request(
+                message.from,
+                message.term,
+                last_log_index,
+                last_log_term,
+            ),
+            MessageKind::PreVoteResponse { vote_granted } => {
+                self.handle_pre_vote_response(message.from, message.term, vote_granted)
+            }
             MessageKind::AppendEntries {
                 prev_log_index,
                 prev_log_term,
