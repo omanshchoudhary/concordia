@@ -67,7 +67,7 @@ impl Cluster {
     }
 
     // one round of the network: time passes, outboxes are drained, messages arrive, safety is checked
-    fn step(&mut self) {
+    fn play_one_round(&mut self) {
         self.tick_all();
         self.collect();
         self.deliver_all();
@@ -76,7 +76,7 @@ impl Cluster {
 
     fn run(&mut self, steps: u32) {
         for _ in 0..steps {
-            self.step();
+            self.play_one_round();
         }
     }
 
