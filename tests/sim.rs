@@ -1,11 +1,17 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
-use concordia::types::NodeId;
+use concordia::types::{NodeId, Term};
 
 #[derive(Debug)]
 struct Cluster {
     nodes: Vec<RaftNode>,
     in_flight_messages: Vec<Message>,
+    // nodes that are crashed, they don't tick and every message to them is lost
+    down: BTreeSet<NodeId>,
+    // first leader ever seen in each term, a second different one breaks election safety
+    leader_of_term: BTreeMap<Term, NodeId>,
 }
 
 impl Cluster {
@@ -29,12 +35,16 @@ impl Cluster {
         Self {
             nodes,
             in_flight_messages: Vec::new(),
+            down: BTreeSet::new(),
+            leader_of_term: BTreeMap::new(),
         }
     }
 
     fn tick_all(&mut self) {
         for node in self.nodes.iter_mut() {
-            node.tick();
+            if !self.down.contains(&node.id()) {
+                node.tick();
+            }
         }
     }
 
@@ -49,7 +59,55 @@ impl Cluster {
     fn deliver_all(&mut self) {
         let messages = std::mem::take(&mut self.in_flight_messages); // take all in-flight messages, leaving the list empty
         for msg in messages {
+            if self.down.contains(&msg.to) {
+                continue;
+            }
             self.nodes[msg.to.0 as usize].react_on(msg);
+        }
+    }
+
+    // one round of the network: time passes, outboxes are drained, messages arrive, safety is checked
+    fn step(&mut self) {
+        self.tick_all();
+        self.collect();
+        self.deliver_all();
+        self.check_election_safety();
+    }
+
+    fn run(&mut self, steps: u32) {
+        for _ in 0..steps {
+            self.step();
+        }
+    }
+
+    // crash a node, whatever it had queued to send is lost with it
+    fn kill(&mut self, id: NodeId) {
+        self.down.insert(id);
+        self.nodes[id.0 as usize].take_messages();
+    }
+
+    // live nodes that currently believe they are leader
+    fn leaders(&self) -> Vec<(NodeId, Term)> {
+        self.nodes
+            .iter()
+            .filter(|n| !self.down.contains(&n.id()) && n.role() == Role::Leader)
+            .map(|n| (n.id(), n.current_term()))
+            .collect()
+    }
+
+    // election safety: at most one leader per term, across the whole run
+    fn check_election_safety(&mut self) {
+        for (id, term) in self.leaders() {
+            let first = *self.leader_of_term.entry(term).or_insert(id);
+            assert_eq!(
+                first,
+                id,
+                "two leaders in term {}: node {} and node {}\n{}",
+                term.0,
+                first.0,
+                id.0,
+                self.snapshot()
+            );
         }
     }
 
@@ -80,4 +138,31 @@ fn first_run() {
         cluster.deliver_all();
         println!("tick {tick:>2} | {} | msgs {in_flight}", cluster.snapshot());
     }
+}
+
+#[test]
+fn one_stable_leader() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(100);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert_eq!(
+        leaders[0].1,
+        Term(1),
+        "leader changed term, heartbeats failed: {}",
+        cluster.snapshot()
+    );
+}
+
+#[test]
+fn new_leader_after_leader_dies() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (old_leader, old_term) = cluster.leaders()[0];
+    cluster.kill(old_leader);
+    cluster.run(60);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert_ne!(leaders[0].0, old_leader);
+    assert!(leaders[0].1 > old_term, "{}", cluster.snapshot());
 }
