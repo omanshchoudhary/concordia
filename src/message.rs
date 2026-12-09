@@ -10,7 +10,7 @@ pub enum MessageKind {
         vote_granted: bool,
     },
 
-    PreVote {
+    PreVoteRequest {
         last_log_index: LogIndex,
         last_log_term: Term,
     },

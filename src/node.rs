@@ -27,6 +27,9 @@ pub struct RaftNode {
     // peers that granted this node's vote in the current election
     votes_received: BTreeSet<NodeId>,
 
+    // peers that said they would vote for this node in the current pre-vote
+    pre_votes_received: BTreeSet<NodeId>,
+
     // messages waiting to be sent, a central controller delivers them to other nodes
     outbox: Vec<Message>,
 
@@ -51,6 +54,9 @@ pub struct RaftNode {
     // max ticks to wait without a leader heartbeat before becoming a candidate
     election_timeout: u64,
 
+    // ticks without a heartbeat after which this node agrees the leader is gone, same for every node
+    leader_silence_limit: u64,
+
     // ticks since this leader last sent a heartbeat
     heartbeat_elapsed: u64,
 
@@ -64,12 +70,14 @@ impl RaftNode {
         peers: Vec<NodeId>,
         election_timeout: u64,
         heartbeat_timeout: u64,
+        leader_silence_limit: u64,
     ) -> Self {
         Self {
             id,
             role: Role::Follower,
             peers,
             votes_received: BTreeSet::new(),
+            pre_votes_received: BTreeSet::new(),
             outbox: Vec::new(),
             current_term: Term(0),
             voted_for: None,
@@ -78,6 +86,7 @@ impl RaftNode {
             log: Vec::new(),
             election_elapsed: 0,
             election_timeout,
+            leader_silence_limit,
             heartbeat_elapsed: 0,
             heartbeat_timeout,
         }
@@ -115,7 +124,7 @@ impl RaftNode {
             MessageKind::RequestVoteResponse { vote_granted } => {
                 self.handle_request_vote_response(message.from, message.term, vote_granted)
             }
-            MessageKind::PreVote { .. } => {}
+            MessageKind::PreVoteRequest { .. } => {}
             MessageKind::PreVoteResponse { .. } => {}
             MessageKind::AppendEntries {
                 prev_log_index,

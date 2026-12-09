@@ -44,6 +44,7 @@ impl RaftNode {
         self.role = Role::Follower;
         self.voted_for = None;
         self.votes_received.clear();
+        self.pre_votes_received.clear();
         self.election_elapsed = 0;
     }
 
@@ -126,11 +127,11 @@ impl RaftNode {
     pub(super) fn start_pre_vote(&mut self) {
         self.election_elapsed = 0;
         self.role = Role::PreCandidate;
-        self.votes_received.clear();
-        self.votes_received.insert(self.id);
+        self.pre_votes_received.clear();
+        self.pre_votes_received.insert(self.id);
 
         // A single-node cluster already has its majority.
-        if self.votes_received.len() >= self.quorum_size() {
+        if self.pre_votes_received.len() >= self.quorum_size() {
             self.start_election();
             return;
         }
@@ -138,7 +139,7 @@ impl RaftNode {
         let last_log_index = self.last_log_index();
         let last_log_term = self.last_log_term();
 
-        // for every peer, create a separate PreVote RPC and push it into outbox
+        // for every peer, create a separate PreVoteRequest RPC and push it into outbox
         for peer in self.peers.iter().copied() {
             if peer == self.id {
                 continue;
@@ -149,7 +150,7 @@ impl RaftNode {
                 to: peer,
                 // only a proposal, my own term stays the same until a majority says yes and a real election starts
                 term: Term(self.current_term.0 + 1),
-                kind: MessageKind::PreVote {
+                kind: MessageKind::PreVoteRequest {
                     last_log_index,
                     last_log_term,
                 },
@@ -157,13 +158,43 @@ impl RaftNode {
         }
     }
 
-    pub(super) fn handle_pre_vote(
+    pub(super) fn handle_pre_vote_request(
         &mut self,
         from: NodeId,
         term: Term,
         last_log_index: LogIndex,
         last_log_term: Term,
     ) {
+        // proposed term must be newer than mine, otherwise the candidate is behind, reply no and stop
+        if term <= self.current_term {
+            self.outbox.push(Message {
+                from: self.id,
+                to: from,
+                term: self.current_term,
+                kind: MessageKind::PreVoteResponse {
+                    vote_granted: false,
+                },
+            });
+            return;
+        }
+
+        // candidate log at least as fresh as mine: higher last term wins, same term needs index >= mine
+        let log_ok = last_log_term > self.last_log_term()
+            || (last_log_term == self.last_log_term() && last_log_index >= self.last_log_index());
+
+        // heard a heartbeat within the silence limit, so i believe the leader is alive
+        let leader_alive = self.election_elapsed < self.leader_silence_limit;
+
+        let grant = log_ok && !leader_alive;
+
+        self.outbox.push(Message {
+            from: self.id,
+            to: from,
+            term: self.current_term,
+            kind: MessageKind::PreVoteResponse {
+                vote_granted: grant,
+            },
+        });
     }
 
     pub(super) fn handle_pre_vote_response(
@@ -179,8 +210,8 @@ impl RaftNode {
 
         // count the yes, majority including my own vote makes me start real election
         if vote_granted {
-            self.votes_received.insert(from);
-            if self.votes_received.len() >= self.quorum_size() {
+            self.pre_votes_received.insert(from);
+            if self.pre_votes_received.len() >= self.quorum_size() {
                 self.start_election();
             }
         }

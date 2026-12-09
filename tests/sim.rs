@@ -20,16 +20,18 @@ impl Cluster {
         let mut nodes: Vec<RaftNode> = Vec::new();
 
         let ids: Vec<NodeId> = (0..n).map(NodeId).collect();
-        let heartbeat_timeout = 5; // just chosen explicitly
+        let heartbeat_timeout = 2;
+        let leader_silence_limit = 10;
 
         for id in ids.iter().copied() {
             let peers: Vec<NodeId> = ids.iter().copied().filter(|peer| *peer != id).collect();
-            let election_timeout = 10 + id.0;
+            let election_timeout = leader_silence_limit + id.0 * 3;
             nodes.push(RaftNode::new(
                 id,
                 peers,
                 election_timeout,
                 heartbeat_timeout,
+                leader_silence_limit,
             ));
         }
         Self {
