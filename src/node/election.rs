@@ -156,4 +156,33 @@ impl RaftNode {
             });
         }
     }
+
+    pub(super) fn handle_pre_vote(
+        &mut self,
+        from: NodeId,
+        term: Term,
+        last_log_index: LogIndex,
+        last_log_term: Term,
+    ) {
+    }
+
+    pub(super) fn handle_pre_vote_response(
+        &mut self,
+        from: NodeId,
+        _term: Term,
+        vote_granted: bool,
+    ) {
+        // ignore if pre-vote already over or sender isn't in the cluster, voter's term can be lower so it is not checked
+        if self.role != Role::PreCandidate || !self.peers.contains(&from) {
+            return;
+        }
+
+        // count the yes, majority including my own vote makes me start real election
+        if vote_granted {
+            self.votes_received.insert(from);
+            if self.votes_received.len() >= self.quorum_size() {
+                self.start_election();
+            }
+        }
+    }
 }
