@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
+use concordia::storage::Storage;
 use concordia::types::{NodeId, Term};
 
 use crate::storage::MemStorage;
