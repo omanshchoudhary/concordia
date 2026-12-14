@@ -63,14 +63,19 @@ impl Cluster {
         }
     }
 
-    // drains each node's outbox in id order and appends those messages
+    // takes each node's ready in id order, saves it to disk, then queues its messages
     pub fn collect(&mut self) {
-        for node in self.nodes.iter_mut() {
-            let outgoing = node.take_messages();
+        for (node, storage) in self.nodes.iter_mut().zip(self.storages.iter_mut()) {
+            // if down just leave it, otherwise save whatever is there, but if not in the network don't send its msgs
+            if self.down.contains(&node.id()) {
+                continue;
+            }
+            let ready = node.ready();
+            storage.save(&ready);
             if self.isolated.contains(&node.id()) {
                 continue;
             }
-            self.in_flight_messages.extend(outgoing);
+            self.in_flight_messages.extend(ready.messages);
         }
     }
 
