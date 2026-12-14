@@ -1,0 +1,20 @@
+use crate::message::Message;
+use crate::types::{Entry, LogIndex, NodeId, Term};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HardState {
+    pub current_term: Term,
+    pub voted_for: Option<NodeId>,
+    pub commit_index: LogIndex,
+}
+
+#[derive(Debug)]
+pub struct Ready {
+    pub hard_state: Option<HardState>,
+
+    // entries that are in log but not persistent in disk
+    pub entries: Vec<Entry>,
+
+    // send these only after hard_state and entries are saved to disk, like a transaction writing to the WAL first
+    pub messages: Vec<Message>,
+}
