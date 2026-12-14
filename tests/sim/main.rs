@@ -1,8 +1,9 @@
 mod cluster;
 mod storage;
 
-use concordia::node::Role;
-use concordia::types::Term;
+use concordia::message::{Message, MessageKind};
+use concordia::node::{RaftNode, Role};
+use concordia::types::{LogIndex, NodeId, Term};
 
 use cluster::Cluster;
 
@@ -86,4 +87,48 @@ fn cut_off_node_does_not_disturb_leader() {
         "{}",
         cluster.snapshot()
     );
+}
+
+#[test]
+fn ready_does_not_repeat_itself() {
+    let mut node = RaftNode::new(NodeId(0), vec![NodeId(1), NodeId(2)], 13, 2, 10);
+    node.react_on(Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::RequestVote {
+            last_log_index: LogIndex(0),
+            last_log_term: Term(0),
+        },
+    });
+
+    let first = node.ready();
+    let hard_state = first.hard_state.expect("term and vote changed");
+    assert_eq!(hard_state.current_term, Term(1));
+    assert_eq!(hard_state.voted_for, Some(NodeId(1)));
+    assert_eq!(first.messages.len(), 1);
+
+    let second = node.ready();
+    assert_eq!(second.hard_state, None);
+    assert!(second.entries.is_empty());
+    assert!(second.messages.is_empty());
+}
+
+#[test]
+fn disk_matches_node() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(100);
+    cluster.collect();
+    let (leader, term) = cluster.leaders()[0];
+
+    for (node, storage) in cluster.nodes.iter().zip(cluster.storages.iter()) {
+        assert_eq!(storage.hard_state.current_term, node.current_term());
+    }
+    let votes_on_disk = cluster
+        .storages
+        .iter()
+        .filter(|s| s.hard_state.voted_for == Some(leader))
+        .count();
+    assert_eq!(term, Term(1));
+    assert!(votes_on_disk >= 3, "only {votes_on_disk} votes saved");
 }
