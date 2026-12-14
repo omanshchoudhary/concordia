@@ -2,6 +2,7 @@ use concordia::ready::{HardState, Ready};
 use concordia::types::{Entry, LogIndex, Term};
 
 // acts like a disk but lives only in memory, it survives a node crash but not the process
+#[derive(Debug)]
 pub struct MemStorage {
     pub hard_state: HardState,
     pub log: Vec<Entry>,

@@ -4,14 +4,23 @@ use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
 use concordia::types::{NodeId, Term};
 
+use crate::storage::MemStorage;
+
 #[derive(Debug)]
 pub struct Cluster {
     pub nodes: Vec<RaftNode>,
+
+    // one disk per node, same order as nodes
+    pub storages: Vec<MemStorage>,
+
     pub in_flight_messages: Vec<Message>,
+
     // nodes that are crashed, they don't tick and every message to them is lost
     down: BTreeSet<NodeId>,
+
     // nodes cut off from the network, they keep ticking but nothing gets in or out
     isolated: BTreeSet<NodeId>,
+
     // first leader ever seen in each term, a second different one breaks election safety
     leader_of_term: BTreeMap<Term, NodeId>,
 }
@@ -38,6 +47,7 @@ impl Cluster {
         }
         Self {
             nodes,
+            storages: (0..n).map(|_| MemStorage::new()).collect(),
             in_flight_messages: Vec::new(),
             down: BTreeSet::new(),
             isolated: BTreeSet::new(),
