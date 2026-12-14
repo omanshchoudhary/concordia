@@ -1,4 +1,4 @@
-use concordia::ready::HardState;
+use concordia::ready::{HardState, Ready};
 use concordia::types::{Entry, LogIndex, Term};
 
 // acts like a disk but lives only in memory, it survives a node crash but not the process
@@ -17,5 +17,12 @@ impl MemStorage {
             },
             log: Vec::new(),
         }
+    }
+
+    pub fn save(&mut self, ready: &Ready) {
+        if let Some(hard_state) = &ready.hard_state {
+            self.hard_state = hard_state.clone();
+        }
+        self.log.extend(ready.entries.iter().cloned());
     }
 }
