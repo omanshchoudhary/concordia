@@ -5,6 +5,7 @@ mod heartbeat;
 use std::collections::BTreeSet;
 
 use crate::message::{Message, MessageKind};
+use crate::ready::{HardState, Ready};
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,12 @@ pub struct RaftNode {
 
     // ticks between heartbeats while leader
     heartbeat_timeout: u64,
+
+    // last hard state given out in a ready
+    prev_hard_state: HardState,
+
+    // index of the last entry given out in a ready
+    persistent_index: LogIndex,
 }
 
 impl RaftNode {
@@ -89,6 +96,12 @@ impl RaftNode {
             leader_silence_limit,
             heartbeat_elapsed: 0,
             heartbeat_timeout,
+            prev_hard_state: HardState {
+                current_term: Term(0),
+                voted_for: None,
+                commit_index: LogIndex(0),
+            },
+            persistent_index: LogIndex(0),
         }
     }
 
@@ -154,6 +167,34 @@ impl RaftNode {
                 leader_commit_index,
             ),
             MessageKind::AppendEntriesResponse { .. } => {}
+        }
+    }
+
+    pub fn ready(&mut self) -> Ready {
+        let current = HardState {
+            current_term: self.current_term,
+            voted_for: self.voted_for,
+            commit_index: self.commit_index,
+        };
+        let hard_state = if current != self.prev_hard_state {
+            self.prev_hard_state = current.clone();
+            Some(current)
+        } else {
+            None
+        };
+
+        let entries: Vec<Entry> = self
+            .log
+            .iter()
+            .filter(|entry| entry.index > self.persistent_index)
+            .cloned()
+            .collect();
+        self.persistent_index = self.last_log_index();
+
+        Ready {
+            hard_state,
+            entries,
+            messages: std::mem::take(&mut self.outbox),
         }
     }
 }
