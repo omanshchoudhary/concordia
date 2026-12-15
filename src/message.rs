@@ -28,6 +28,7 @@ pub enum MessageKind {
     },
     AppendEntriesResponse {
         accepted: bool,
+        last_matching_index: LogIndex, // on accept, how far my log matches the leader's, ignored on reject
     },
 }
 

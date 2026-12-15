@@ -119,6 +119,16 @@ impl Cluster {
         self.isolated.remove(&id);
     }
 
+    // acts like a client, gives the command to whoever is leader now
+    pub fn client_command(&mut self, command: Vec<u8>) {
+        let (leader, _) = *self
+            .leaders()
+            .first()
+            .expect("no leader to take the command");
+
+        self.nodes[leader.0 as usize].accept_client_command(command);
+    }
+
     pub fn node(&self, id: NodeId) -> &RaftNode {
         &self.nodes[id.0 as usize]
     }

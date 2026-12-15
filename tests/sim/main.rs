@@ -3,7 +3,7 @@ mod storage;
 
 use concordia::message::{Message, MessageKind};
 use concordia::node::{RaftNode, Role};
-use concordia::types::{LogIndex, NodeId, Term};
+use concordia::types::{EntryPayload, LogIndex, NodeId, Term};
 
 use cluster::Cluster;
 
@@ -131,4 +131,36 @@ fn disk_matches_node() {
         .count();
     assert_eq!(term, Term(1));
     assert!(votes_on_disk >= 3, "only {votes_on_disk} votes saved");
+}
+
+#[test]
+fn command_reaches_every_node() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (_, term) = cluster.leaders()[0];
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+
+    for (i, storage) in cluster.storages.iter().enumerate() {
+        assert_eq!(
+            storage.log.len(),
+            1,
+            "node {i} has {} entries on disk: {}",
+            storage.log.len(),
+            cluster.snapshot()
+        );
+
+        let entry = &storage.log[0];
+
+        assert_eq!(entry.index, LogIndex(1), "node {i}");
+
+        assert_eq!(entry.term, term, "node {i}");
+
+        assert_eq!(
+            entry.payload,
+            EntryPayload::Normal(b"x=1".to_vec()),
+            "node {i}"
+        );
+    }
 }

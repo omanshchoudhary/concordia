@@ -1,8 +1,8 @@
 mod accessors;
 mod election;
-mod heartbeat;
+mod replication;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::{Message, MessageKind};
 use crate::ready::{HardState, Ready};
@@ -30,6 +30,12 @@ pub struct RaftNode {
 
     // peers that said they would vote for this node in the current pre-vote
     pre_votes_received: BTreeSet<NodeId>,
+
+    // next log index the leader will send to each peer
+    next_index: BTreeMap<NodeId, LogIndex>,
+
+    // highest log index known to match between my log and each peer's
+    last_matching_index: BTreeMap<NodeId, LogIndex>,
 
     // messages waiting to be sent, a central controller delivers them to other nodes
     outbox: Vec<Message>,
@@ -85,6 +91,8 @@ impl RaftNode {
             peers,
             votes_received: BTreeSet::new(),
             pre_votes_received: BTreeSet::new(),
+            next_index: BTreeMap::new(),
+            last_matching_index: BTreeMap::new(),
             outbox: Vec::new(),
             current_term: Term(0),
             voted_for: None,
@@ -110,7 +118,7 @@ impl RaftNode {
             self.heartbeat_elapsed += 1;
             if self.heartbeat_elapsed >= self.heartbeat_timeout {
                 self.heartbeat_elapsed = 0;
-                self.append_entries_empty();
+                self.replicate_to_followers();
             }
             return;
         }

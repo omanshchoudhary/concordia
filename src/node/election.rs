@@ -116,7 +116,20 @@ impl RaftNode {
     fn become_leader(&mut self) {
         self.role = Role::Leader;
         self.heartbeat_elapsed = 0;
-        self.append_entries_empty();
+
+        // assume every peer has my whole log, nothing is confirmed yet
+        self.next_index.clear();
+        self.last_matching_index.clear();
+        let next = LogIndex(self.last_log_index().0 + 1);
+        for peer in self.peers.iter().copied() {
+            if peer == self.id {
+                continue;
+            }
+            self.next_index.insert(peer, next);
+            self.last_matching_index.insert(peer, LogIndex(0));
+        }
+
+        self.replicate_to_followers();
     }
 
     fn quorum_size(&self) -> usize {

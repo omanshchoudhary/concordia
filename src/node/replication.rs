@@ -1,0 +1,133 @@
+use crate::message::{Message, MessageKind};
+use crate::node::{RaftNode, Role};
+use crate::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
+
+impl RaftNode {
+    // only the leader takes commands, it adds one to the end of its own log
+    pub fn accept_client_command(&mut self, command: Vec<u8>) {
+        if self.role != Role::Leader {
+            return;
+        }
+
+        self.log.push(Entry {
+            term: self.current_term,
+            index: LogIndex(self.last_log_index().0 + 1),
+            payload: EntryPayload::Normal(command),
+        });
+
+        self.replicate_to_followers();
+    }
+
+    // leader runs it to send each follower what it is missing, with nothing new it works as the heartbeat
+    pub fn replicate_to_followers(&mut self) {
+        let leader_commit_index = self.commit_index;
+
+        // for every peer, create a separate append entries message with everything from its next index
+        for peer in self.peers.iter().copied() {
+            if peer == self.id {
+                continue;
+            }
+
+            let next = self.next_index[&peer];
+            let prev_log_index = LogIndex(next.0 - 1);
+
+            let prev_log_term = self
+                .log
+                .iter()
+                .find(|entry| entry.index == prev_log_index)
+                .map_or(Term(0), |entry| entry.term);
+
+            let entries: Vec<Entry> = self
+                .log
+                .iter()
+                .filter(|entry| entry.index >= next)
+                .cloned()
+                .collect();
+
+            self.outbox.push(Message {
+                from: self.id,
+                to: peer,
+                term: self.current_term,
+                kind: MessageKind::AppendEntries {
+                    prev_log_index,
+                    prev_log_term,
+                    entries,
+                    leader_commit_index,
+                },
+            });
+        }
+    }
+
+    pub(super) fn handle_append_entries(
+        &mut self,
+        from: NodeId,
+        term: Term,
+        prev_log_index: LogIndex,
+        prev_log_term: Term,
+        entries: Vec<Entry>,
+        leader_commit_index: LogIndex,
+    ) {
+        // leader is from the past and has to be declined
+        if term < self.current_term {
+            self.outbox.push(Message {
+                from: self.id,
+                to: from,
+                term: self.current_term,
+                kind: MessageKind::AppendEntriesResponse {
+                    accepted: false,
+                    last_matching_index: LogIndex(0),
+                },
+            });
+            return;
+        }
+
+        // a real leader exists in my term, reset the timer and give up any candidacy
+        self.election_elapsed = 0;
+        if matches!(self.role, Role::Candidate | Role::PreCandidate) {
+            self.role = Role::Follower;
+        }
+
+        // the entry before the new ones must exist here with the same term
+        let log_too_short = self.last_log_index() < prev_log_index;
+
+        // index has entry but not same term
+        let term_differs = self
+            .log
+            .iter()
+            .any(|entry| entry.index == prev_log_index && entry.term != prev_log_term);
+
+        // both need to be false to accept the new entries from leader
+        if log_too_short || term_differs {
+            self.outbox.push(Message {
+                from: self.id,
+                to: from,
+                term: self.current_term,
+                kind: MessageKind::AppendEntriesResponse {
+                    accepted: false,
+                    last_matching_index: LogIndex(0),
+                },
+            });
+            return;
+        }
+
+        // last index the leader's message covers, my log matches it up to there
+        let last_matching_index = LogIndex(prev_log_index.0 + entries.len() as u64);
+
+        // add only the entries i don't have yet, a repeated message adds nothing
+        for entry in entries {
+            if entry.index > self.last_log_index() {
+                self.log.push(entry);
+            }
+        }
+
+        self.outbox.push(Message {
+            from: self.id,
+            to: from,
+            term: self.current_term,
+            kind: MessageKind::AppendEntriesResponse {
+                accepted: true,
+                last_matching_index,
+            },
+        });
+    }
+}
