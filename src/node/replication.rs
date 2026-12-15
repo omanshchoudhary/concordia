@@ -120,6 +120,12 @@ impl RaftNode {
             }
         }
 
+        // follow the leader's commit, but not past the last entry this message covered
+        let new_commit_index = leader_commit_index.min(last_matching_index);
+        if new_commit_index > self.commit_index {
+            self.commit_index = new_commit_index;
+        }
+
         self.outbox.push(Message {
             from: self.id,
             to: from,
@@ -153,6 +159,7 @@ impl RaftNode {
             let matching = known_matching.max(last_matching_index);
             self.last_matching_index.insert(from, matching);
             self.next_index.insert(from, LogIndex(matching.0 + 1));
+            self.update_commit_index();
             return;
         }
 
@@ -160,5 +167,29 @@ impl RaftNode {
         let retry = LogIndex(next.0.saturating_sub(1)).max(LogIndex(known_matching.0 + 1));
         self.next_index.insert(from, retry);
         self.replicate_to_followers();
+    }
+
+    // leader runs it after a peer's matching index moved, commits the highest index a majority has
+    fn update_commit_index(&mut self) {
+        // every peer's matching index plus my own last index, highest first
+        let mut indexes: Vec<LogIndex> = self.last_matching_index.values().copied().collect();
+
+        indexes.push(self.last_log_index());
+
+        indexes.sort();
+        indexes.reverse();
+
+        // at the majority position, that many nodes have this index or more
+        let majority_index = indexes[self.quorum_size() - 1];
+
+        // only an entry of my own term can be committed by counting
+        let is_my_term = self
+            .log
+            .iter()
+            .any(|entry| entry.index == majority_index && entry.term == self.current_term);
+
+        if majority_index > self.commit_index && is_my_term {
+            self.commit_index = majority_index;
+        }
     }
 }

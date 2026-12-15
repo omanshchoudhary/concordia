@@ -145,15 +145,17 @@ fn command_reaches_every_node() {
     for (i, storage) in cluster.storages.iter().enumerate() {
         assert_eq!(
             storage.log.len(),
-            1,
+            2,
             "node {i} has {} entries on disk: {}",
             storage.log.len(),
             cluster.snapshot()
         );
 
-        let entry = &storage.log[0];
+        assert_eq!(storage.log[0].payload, EntryPayload::NoOp, "node {i}");
 
-        assert_eq!(entry.index, LogIndex(1), "node {i}");
+        let entry = &storage.log[1];
+
+        assert_eq!(entry.index, LogIndex(2), "node {i}");
 
         assert_eq!(entry.term, term, "node {i}");
 
@@ -177,12 +179,15 @@ fn lagging_node_catches_up_after_leader_change() {
         .find(|id| *id != old_leader)
         .unwrap();
 
+    let before = cluster.storages[lagging.0 as usize].log.len();
+
     cluster.isolate(lagging);
     cluster.client_command(b"x=1".to_vec());
     cluster.client_command(b"y=2".to_vec());
     cluster.run(10);
-    assert!(
-        cluster.storages[lagging.0 as usize].log.is_empty(),
+    assert_eq!(
+        cluster.storages[lagging.0 as usize].log.len(),
+        before,
         "isolated node got entries: {}",
         cluster.snapshot()
     );
@@ -197,9 +202,33 @@ fn lagging_node_catches_up_after_leader_change() {
     cluster.run(40);
 
     let disk = &cluster.storages[lagging.0 as usize].log;
-    assert_eq!(disk.len(), 2, "{}", cluster.snapshot());
-    assert_eq!(disk[0].index, LogIndex(1));
-    assert_eq!(disk[0].payload, EntryPayload::Normal(b"x=1".to_vec()));
+    assert_eq!(disk.len(), 4, "{}", cluster.snapshot());
     assert_eq!(disk[1].index, LogIndex(2));
-    assert_eq!(disk[1].payload, EntryPayload::Normal(b"y=2".to_vec()));
+    assert_eq!(disk[1].payload, EntryPayload::Normal(b"x=1".to_vec()));
+    assert_eq!(disk[2].index, LogIndex(3));
+    assert_eq!(disk[2].payload, EntryPayload::Normal(b"y=2".to_vec()));
+    assert_eq!(disk[3].payload, EntryPayload::NoOp);
+}
+
+#[test]
+fn commit_reaches_every_node() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, _) = cluster.leaders()[0];
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+
+    let leader_commit = cluster.storages[leader.0 as usize].hard_state.commit_index;
+
+    assert_eq!(leader_commit, LogIndex(2), "{}", cluster.snapshot());
+
+    for (i, storage) in cluster.storages.iter().enumerate() {
+        assert_eq!(
+            storage.hard_state.commit_index,
+            LogIndex(2),
+            "node {i}: {}",
+            cluster.snapshot()
+        );
+    }
 }

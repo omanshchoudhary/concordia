@@ -1,6 +1,6 @@
 use crate::message::{Message, MessageKind};
 use crate::node::{RaftNode, Role};
-use crate::types::{LogIndex, NodeId, Term};
+use crate::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
 
 impl RaftNode {
     // node runs it when no heartbeat from leader for election_timeout ticks
@@ -129,10 +129,22 @@ impl RaftNode {
             self.last_matching_index.insert(peer, LogIndex(0));
         }
 
+        // an entry from an earlier term is never committed just because a majority holds a copy
+        // a node with a newer-term entry can still win an election and overwrite it
+        // a client command in my term would fix that, committing it commits everything before it
+        // but no command may come for a while, and the old entries would sit uncommitted until one does
+        // so add an empty entry (no-op) in my term right after winning
+        // once a majority has it, it commits and takes everything before it along
+        self.log.push(Entry {
+            term: self.current_term,
+            index: LogIndex(self.last_log_index().0 + 1),
+            payload: EntryPayload::NoOp,
+        });
+
         self.replicate_to_followers();
     }
 
-    fn quorum_size(&self) -> usize {
+    pub(super) fn quorum_size(&self) -> usize {
         (self.peers.len() + 1) / 2 + 1
     }
 
