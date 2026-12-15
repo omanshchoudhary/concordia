@@ -164,3 +164,42 @@ fn command_reaches_every_node() {
         );
     }
 }
+
+#[test]
+fn lagging_node_catches_up_after_leader_change() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (old_leader, _) = cluster.leaders()[0];
+    let lagging = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != old_leader)
+        .unwrap();
+
+    cluster.isolate(lagging);
+    cluster.client_command(b"x=1".to_vec());
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+    assert!(
+        cluster.storages[lagging.0 as usize].log.is_empty(),
+        "isolated node got entries: {}",
+        cluster.snapshot()
+    );
+
+    cluster.kill(old_leader);
+    cluster.run(60);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert_ne!(leaders[0].0, old_leader);
+
+    cluster.reconnect(lagging);
+    cluster.run(40);
+
+    let disk = &cluster.storages[lagging.0 as usize].log;
+    assert_eq!(disk.len(), 2, "{}", cluster.snapshot());
+    assert_eq!(disk[0].index, LogIndex(1));
+    assert_eq!(disk[0].payload, EntryPayload::Normal(b"x=1".to_vec()));
+    assert_eq!(disk[1].index, LogIndex(2));
+    assert_eq!(disk[1].payload, EntryPayload::Normal(b"y=2".to_vec()));
+}

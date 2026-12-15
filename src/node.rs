@@ -174,7 +174,15 @@ impl RaftNode {
                 entries,
                 leader_commit_index,
             ),
-            MessageKind::AppendEntriesResponse { .. } => {}
+            MessageKind::AppendEntriesResponse {
+                accepted,
+                last_matching_index,
+            } => self.handle_append_entries_response(
+                message.from,
+                message.term,
+                accepted,
+                last_matching_index,
+            ),
         }
     }
 

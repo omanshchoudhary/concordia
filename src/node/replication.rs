@@ -130,4 +130,35 @@ impl RaftNode {
             },
         });
     }
+
+    pub(super) fn handle_append_entries_response(
+        &mut self,
+        from: NodeId,
+        term: Term,
+        accepted: bool,
+        last_matching_index: LogIndex,
+    ) {
+        // not a leader anymore, or a late reply from an older term of mine
+        if self.role != Role::Leader || term < self.current_term {
+            return;
+        }
+
+        let Some(next) = self.next_index.get(&from).copied() else {
+            return;
+        };
+        let known_matching = self.last_matching_index[&from];
+
+        if accepted {
+            // a late reply must not move the match backwards
+            let matching = known_matching.max(last_matching_index);
+            self.last_matching_index.insert(from, matching);
+            self.next_index.insert(from, LogIndex(matching.0 + 1));
+            return;
+        }
+
+        // follower rejected the previous entry, so retry one index earlier, never at or below what already matches
+        let retry = LogIndex(next.0.saturating_sub(1)).max(LogIndex(known_matching.0 + 1));
+        self.next_index.insert(from, retry);
+        self.replicate_to_followers();
+    }
 }
