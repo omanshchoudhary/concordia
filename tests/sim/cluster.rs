@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
 use concordia::storage::Storage;
-use concordia::types::{NodeId, Term};
+use concordia::types::{Entry, NodeId, Term};
 
 use crate::storage::MemStorage;
 
@@ -13,6 +13,9 @@ pub struct Cluster {
 
     // one disk per node, same order as nodes
     pub storages: Vec<MemStorage>,
+
+    // what each node applied to its pretend state machine, same order as nodes
+    pub applied: Vec<Vec<Entry>>,
 
     pub in_flight_messages: Vec<Message>,
 
@@ -49,6 +52,7 @@ impl Cluster {
         Self {
             nodes,
             storages: (0..n).map(|_| MemStorage::new()).collect(),
+            applied: (0..n).map(|_| Vec::new()).collect(),
             in_flight_messages: Vec::new(),
             down: BTreeSet::new(),
             isolated: BTreeSet::new(),
@@ -66,13 +70,22 @@ impl Cluster {
 
     // takes each node's ready in id order, saves it to disk, then queues its messages
     pub fn collect(&mut self) {
-        for (node, storage) in self.nodes.iter_mut().zip(self.storages.iter_mut()) {
+        for ((node, storage), applied) in self
+            .nodes
+            .iter_mut()
+            .zip(self.storages.iter_mut())
+            .zip(self.applied.iter_mut())
+        {
             // if down just leave it, otherwise save whatever is there, but if not in the network don't send its msgs
             if self.down.contains(&node.id()) {
                 continue;
             }
             let ready = node.ready();
             storage.save(&ready);
+
+            // apply only after the save, the pretend state machine is just a list
+            applied.extend(ready.committed.iter().cloned());
+
             if self.isolated.contains(&node.id()) {
                 continue;
             }

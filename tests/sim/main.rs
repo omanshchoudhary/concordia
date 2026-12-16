@@ -268,3 +268,31 @@ fn old_leader_wrong_tail_is_replaced() {
         assert_eq!(old.payload, new.payload, "{}", cluster.snapshot());
     }
 }
+
+#[test]
+fn every_node_applies_the_same_entries() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    for (i, applied) in cluster.applied.iter().enumerate() {
+        assert_eq!(applied.len(), 3, "node {i}: {}", cluster.snapshot());
+        assert_eq!(applied[0].payload, EntryPayload::NoOp, "node {i}");
+        assert_eq!(applied[0].index, LogIndex(1), "node {i}");
+        assert_eq!(
+            applied[1].payload,
+            EntryPayload::Normal(b"x=1".to_vec()),
+            "node {i}"
+        );
+        assert_eq!(applied[1].index, LogIndex(2), "node {i}");
+        assert_eq!(
+            applied[2].payload,
+            EntryPayload::Normal(b"y=2".to_vec()),
+            "node {i}"
+        );
+        assert_eq!(applied[2].index, LogIndex(3), "node {i}");
+    }
+}

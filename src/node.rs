@@ -207,10 +207,20 @@ impl RaftNode {
             .collect();
         self.persistent_index = self.last_log_index();
 
+        // these are recent committed entries going to be applied in state machine
+        let committed: Vec<Entry> = self
+            .log
+            .iter()
+            .filter(|entry| entry.index > self.last_applied && entry.index <= self.commit_index)
+            .cloned()
+            .collect();
+        self.last_applied = self.commit_index;
+
         Ready {
             hard_state,
             entries,
             messages: std::mem::take(&mut self.outbox),
+            committed,
         }
     }
 }

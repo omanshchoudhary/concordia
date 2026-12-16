@@ -17,4 +17,7 @@ pub struct Ready {
 
     // send these only after hard_state and entries are saved to disk, like a transaction writing to the WAL first
     pub messages: Vec<Message>,
+
+    // entries that became committed since the last ready, to be applied to the state machine
+    pub committed: Vec<Entry>,
 }
