@@ -90,7 +90,7 @@ impl RaftNode {
         // the entry before the new ones must exist here with the same term
         let log_too_short = self.last_log_index() < prev_log_index;
 
-        // index has entry but not same term
+        // i have an entry at the prev index but its term is not the one the leader says
         let term_differs = self
             .log
             .iter()
@@ -113,11 +113,29 @@ impl RaftNode {
         // last index the leader's message covers, my log matches it up to there
         let last_matching_index = LogIndex(prev_log_index.0 + entries.len() as u64);
 
-        // add only the entries i don't have yet, a repeated message adds nothing
+        // go through the leader's entries one by one and compare with what i hold at the same index
+        // same term: i already have it, leave it, a repeated or late message changes nothing
+        // different term: a wrong entry from an old leader, cut it and everything after it, then take the leader's
+        // nothing there: just add it
         for entry in entries {
-            if entry.index > self.last_log_index() {
-                self.log.push(entry);
+            let my_term = self
+                .log
+                .iter()
+                .find(|mine| mine.index == entry.index)
+                .map(|mine| mine.term);
+
+            match my_term {
+                Some(existing) if existing == entry.term => continue,
+                Some(_) => {
+                    self.log.retain(|mine| mine.index < entry.index);
+
+                    // the disk still has the wrong entries from here on, so send the new ones again
+                    self.persistent_index = self.persistent_index.min(LogIndex(entry.index.0 - 1));
+                }
+                None => {}
             }
+
+            self.log.push(entry);
         }
 
         // follow the leader's commit, but not past the last entry this message covered

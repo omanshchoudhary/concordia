@@ -232,3 +232,39 @@ fn commit_reaches_every_node() {
         );
     }
 }
+
+#[test]
+fn old_leader_wrong_tail_is_replaced() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (old_leader, _) = cluster.leaders()[0];
+
+    cluster.isolate(old_leader);
+    cluster.client_command(b"x=1".to_vec());
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    let disk = &cluster.storages[old_leader.0 as usize].log;
+    assert_eq!(disk.len(), 3, "old leader should hold its own tail on disk");
+
+    cluster.run(60);
+    let new_leader = cluster
+        .leaders()
+        .into_iter()
+        .map(|(id, _)| id)
+        .find(|id| *id != old_leader)
+        .expect("no new leader elected");
+
+    cluster.reconnect(old_leader);
+    cluster.run(40);
+
+    let new_disk = &cluster.storages[new_leader.0 as usize].log;
+    let old_disk = &cluster.storages[old_leader.0 as usize].log;
+
+    assert_eq!(old_disk.len(), new_disk.len(), "{}", cluster.snapshot());
+    for (old, new) in old_disk.iter().zip(new_disk.iter()) {
+        assert_eq!(old.index, new.index, "{}", cluster.snapshot());
+        assert_eq!(old.term, new.term, "{}", cluster.snapshot());
+        assert_eq!(old.payload, new.payload, "{}", cluster.snapshot());
+    }
+}

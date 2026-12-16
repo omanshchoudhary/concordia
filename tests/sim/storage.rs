@@ -27,6 +27,12 @@ impl Storage for MemStorage {
         if let Some(hard_state) = &ready.hard_state {
             self.hard_state = hard_state.clone();
         }
+
+        // the first new entry says where the node cut its log, drop mine from there on
+        if let Some(first) = ready.entries.first() {
+            self.log.retain(|entry| entry.index < first.index);
+        }
+
         self.log.extend(ready.entries.iter().cloned());
     }
 }
