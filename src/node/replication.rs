@@ -31,11 +31,15 @@ impl RaftNode {
             let next = self.next_index[&peer];
             let prev_log_index = LogIndex(next.0 - 1);
 
-            let prev_log_term = self
-                .log
-                .iter()
-                .find(|entry| entry.index == prev_log_index)
-                .map_or(Term(0), |entry| entry.term);
+            // the previous entry may be deleted already, then the snapshot still has its term
+            let prev_log_term = match &self.snapshot {
+                Some(snapshot) if snapshot.last_index == prev_log_index => snapshot.last_term,
+                _ => self
+                    .log
+                    .iter()
+                    .find(|entry| entry.index == prev_log_index)
+                    .map_or(Term(0), |entry| entry.term),
+            };
 
             let entries: Vec<Entry> = self
                 .log
@@ -94,7 +98,10 @@ impl RaftNode {
         let term_differs = self
             .log
             .iter()
-            .any(|entry| entry.index == prev_log_index && entry.term != prev_log_term);
+            .any(|entry| entry.index == prev_log_index && entry.term != prev_log_term)
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.last_index == prev_log_index && snapshot.last_term != prev_log_term
+            });
 
         // both need to be false to accept the new entries from leader
         if log_too_short || term_differs {
@@ -132,6 +139,9 @@ impl RaftNode {
                     // the disk still has the wrong entries from here on, so send the new ones again
                     self.persistent_index = self.persistent_index.min(LogIndex(entry.index.0 - 1));
                 }
+                // not in my log but not past its end either, so the snapshot already covers it
+                // e.g. snapshot till 4, log is 5 6, a late message brings 3, adding it would make 5 6 3
+                None if entry.index <= self.last_log_index() => continue,
                 None => {}
             }
 

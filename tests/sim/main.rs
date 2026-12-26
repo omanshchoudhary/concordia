@@ -489,3 +489,92 @@ fn restarted_node_does_not_vote_twice() {
         "voted twice in term 1"
     );
 }
+
+#[test]
+fn cluster_keeps_working_after_snapshots() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, term) = cluster.leaders()[0];
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+
+    // everything is applied, so every node's log becomes empty
+    for node in cluster.nodes.iter_mut() {
+        node.take_snapshot(LogIndex(2), b"x=1".to_vec());
+        assert_eq!(node.last_log_index(), LogIndex(2));
+        assert_eq!(node.last_log_term(), term);
+    }
+
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+    for (i, applied) in cluster.applied.iter().enumerate() {
+        assert_eq!(applied.len(), 3, "node {i}: {}", cluster.snapshot());
+        assert_eq!(applied[2].index, LogIndex(3), "node {i}");
+        assert_eq!(
+            applied[2].payload,
+            EntryPayload::Normal(b"y=2".to_vec()),
+            "node {i}"
+        );
+    }
+}
+
+#[test]
+fn late_message_does_not_bring_back_deleted_entries() {
+    let mut node = RaftNode::new(NodeId(0), vec![NodeId(1), NodeId(2)], 13, 2, 10);
+    let entries: Vec<Entry> = (1..=6)
+        .map(|i| Entry {
+            term: Term(1),
+            index: LogIndex(i),
+            payload: EntryPayload::NoOp,
+        })
+        .collect();
+    let append = |prev: u64, prev_term: u64, entries: Vec<Entry>| Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(prev),
+            prev_log_term: Term(prev_term),
+            entries,
+            leader_commit_index: LogIndex(5),
+        },
+    };
+
+    // log is 1 to 6, applied till 5
+    node.react_on(append(0, 0, entries.clone()));
+    assert_eq!(node.ready().committed.len(), 5);
+
+    // snapshot till 4 leaves 5 and 6, and 6 is refused because it isn't applied
+    node.take_snapshot(LogIndex(4), b"data".to_vec());
+    node.take_snapshot(LogIndex(6), b"wrong".to_vec());
+    assert_eq!(node.log(), &entries[4..]);
+
+    // a late message brings 3 again
+    node.react_on(append(2, 1, entries[2..3].to_vec()));
+    assert_eq!(node.last_log_index(), LogIndex(6), "3 was added after 6");
+    assert!(node.ready().entries.is_empty());
+
+    // previous entry is 4, only the snapshot still knows its term
+    node.react_on(append(4, 9, Vec::new()));
+    node.react_on(append(4, 1, Vec::new()));
+    let accepted: Vec<bool> = node
+        .ready()
+        .messages
+        .into_iter()
+        .map(|message| {
+            matches!(
+                message.kind,
+                MessageKind::AppendEntriesResponse { accepted: true, .. }
+            )
+        })
+        .collect();
+    assert_eq!(accepted, vec![false, true]);
+}

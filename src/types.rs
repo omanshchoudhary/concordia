@@ -28,3 +28,16 @@ pub struct Entry {
     pub index: LogIndex,
     pub payload: EntryPayload,
 }
+
+// picture of our saved data at a point in time in the past, which let us delete the log before it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    // index of the last log entry whose changes are included in this snapshot
+    pub last_index: LogIndex,
+
+    // term of that same last entry
+    pub last_term: Term,
+
+    // just raw bytes of data
+    pub data: Vec<u8>,
+}

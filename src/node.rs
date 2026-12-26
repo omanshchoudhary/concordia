@@ -1,12 +1,13 @@
 mod accessors;
 mod election;
 mod replication;
+mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::{Message, MessageKind};
 use crate::ready::{HardState, Ready};
-use crate::types::{Entry, LogIndex, NodeId, Term};
+use crate::types::{Entry, LogIndex, NodeId, Snapshot, Term};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -55,6 +56,9 @@ pub struct RaftNode {
     // log consisting of entries
     log: Vec<Entry>,
 
+    // latest snapshot, none until the first one is taken
+    snapshot: Option<Snapshot>,
+
     // ticks passed since this node last heard from the leader
     election_elapsed: u64,
 
@@ -99,6 +103,7 @@ impl RaftNode {
             commit_index: LogIndex(0),
             last_applied: LogIndex(0),
             log: Vec::new(),
+            snapshot: None,
             election_elapsed: 0,
             election_timeout,
             leader_silence_limit,

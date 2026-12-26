@@ -1,11 +1,17 @@
 use crate::message::Message;
 use crate::node::{RaftNode, Role};
-use crate::types::{LogIndex, NodeId, Term};
+use crate::types::{Entry, LogIndex, NodeId, Term};
 
 impl RaftNode {
+    pub fn log(&self) -> &[Entry] {
+        &self.log
+    }
+
     pub fn last_log_index(&self) -> LogIndex {
         if let Some(entry) = self.log.last() {
             entry.index
+        } else if let Some(snapshot) = &self.snapshot {
+            snapshot.last_index
         } else {
             LogIndex(0)
         }
@@ -14,6 +20,8 @@ impl RaftNode {
     pub fn last_log_term(&self) -> Term {
         if let Some(entry) = self.log.last() {
             entry.term
+        } else if let Some(snapshot) = &self.snapshot {
+            snapshot.last_term
         } else {
             Term(0)
         }
