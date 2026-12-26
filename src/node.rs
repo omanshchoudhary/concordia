@@ -113,6 +113,37 @@ impl RaftNode {
         }
     }
 
+    // builds a node that crashed, from what its disk still has
+    pub fn restart(
+        id: NodeId,
+        peers: Vec<NodeId>,
+        election_timeout: u64,
+        heartbeat_timeout: u64,
+        leader_silence_limit: u64,
+        hard_state: HardState,
+        log: Vec<Entry>,
+    ) -> Self {
+        let mut node = Self::new(
+            id,
+            peers,
+            election_timeout,
+            heartbeat_timeout,
+            leader_silence_limit,
+        );
+
+        // last state of this node that was saved on disk
+        node.current_term = hard_state.current_term;
+        node.voted_for = hard_state.voted_for;
+        node.commit_index = hard_state.commit_index;
+        node.log = log;
+
+        // the log came from disk, so all of it is already persistent
+        node.persistent_index = node.last_log_index();
+        node.prev_hard_state = hard_state;
+
+        node
+    }
+
     pub fn tick(&mut self) {
         if self.role == Role::Leader {
             self.heartbeat_elapsed += 1;

@@ -3,9 +3,11 @@ mod storage;
 
 use concordia::message::{Message, MessageKind};
 use concordia::node::{RaftNode, Role};
-use concordia::types::{EntryPayload, LogIndex, NodeId, Term};
+use concordia::storage::Storage;
+use concordia::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
 
 use cluster::Cluster;
+use storage::MemStorage;
 
 #[test]
 fn first_run() {
@@ -295,4 +297,195 @@ fn every_node_applies_the_same_entries() {
         );
         assert_eq!(applied[2].index, LogIndex(3), "node {i}");
     }
+}
+
+#[test]
+fn restarted_follower_catches_up() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, term) = cluster.leaders()[0];
+    let follower = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != leader)
+        .unwrap();
+    let f = follower.0 as usize;
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+
+    cluster.kill(follower);
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+    assert_eq!(
+        cluster.storages[f].log.len(),
+        2,
+        "dead node saved something"
+    );
+
+    cluster.restart(follower);
+    assert_eq!(cluster.node(follower).current_term(), term);
+    assert_eq!(cluster.node(follower).last_log_index(), LogIndex(2));
+    assert!(cluster.applied[f].is_empty());
+
+    cluster.run(20);
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+    assert_eq!(cluster.applied[f].len(), 3, "{}", cluster.snapshot());
+    assert_eq!(cluster.applied[f], cluster.applied[leader.0 as usize]);
+    assert_eq!(
+        cluster.storages[f].log,
+        cluster.storages[leader.0 as usize].log
+    );
+}
+
+#[test]
+fn restarted_old_leader_follows_the_new_one() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (old_leader, _) = cluster.leaders()[0];
+    let old = old_leader.0 as usize;
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+
+    cluster.kill(old_leader);
+    cluster.run(60);
+    let (new_leader, new_term) = cluster.leaders()[0];
+    assert_ne!(new_leader, old_leader);
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    cluster.restart(old_leader);
+    cluster.run(40);
+
+    assert_eq!(
+        cluster.leaders(),
+        vec![(new_leader, new_term)],
+        "{}",
+        cluster.snapshot()
+    );
+    assert_eq!(cluster.node(old_leader).role(), Role::Follower);
+
+    // noop, x=1, the new leader's noop, y=2
+    assert_eq!(cluster.applied[old].len(), 4, "{}", cluster.snapshot());
+    assert_eq!(cluster.applied[old], cluster.applied[new_leader.0 as usize]);
+}
+
+#[test]
+fn committed_entries_survive_a_full_restart() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (_, old_term) = cluster.leaders()[0];
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+    let before = cluster.applied[0].clone();
+    assert_eq!(before.len(), 2);
+
+    let ids: Vec<NodeId> = cluster.nodes.iter().map(|n| n.id()).collect();
+    for id in ids.iter().copied() {
+        cluster.kill(id);
+    }
+    for id in ids.iter().copied() {
+        cluster.restart(id);
+    }
+    assert!(cluster.leaders().is_empty());
+
+    cluster.run(60);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert!(leaders[0].1 > old_term, "{}", cluster.snapshot());
+
+    // the two old entries come back unchanged, then the new leader's noop
+    for (i, applied) in cluster.applied.iter().enumerate() {
+        assert_eq!(applied.len(), 3, "node {i}: {}", cluster.snapshot());
+        assert_eq!(applied[..2], before[..], "node {i}");
+        assert_eq!(applied[2].payload, EntryPayload::NoOp, "node {i}");
+    }
+}
+
+#[test]
+fn restarted_node_does_not_vote_twice() {
+    let mut node = RaftNode::new(NodeId(0), vec![NodeId(1), NodeId(2)], 13, 2, 10);
+    let mut disk = MemStorage::new();
+
+    // node 1 gets the vote in term 1, wins and sends two entries, only the first is committed
+    node.react_on(Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::RequestVote {
+            last_log_index: LogIndex(0),
+            last_log_term: Term(0),
+        },
+    });
+    let entries = vec![
+        Entry {
+            term: Term(1),
+            index: LogIndex(1),
+            payload: EntryPayload::NoOp,
+        },
+        Entry {
+            term: Term(1),
+            index: LogIndex(2),
+            payload: EntryPayload::Normal(b"x=1".to_vec()),
+        },
+    ];
+    node.react_on(Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(0),
+            prev_log_term: Term(0),
+            entries: entries.clone(),
+            leader_commit_index: LogIndex(1),
+        },
+    });
+    disk.save(&node.ready());
+    assert_eq!(disk.hard_state.voted_for, Some(NodeId(1)));
+
+    // crash, only the disk is left
+    let mut node = RaftNode::restart(
+        NodeId(0),
+        vec![NodeId(1), NodeId(2)],
+        13,
+        2,
+        10,
+        disk.hard_state.clone(),
+        disk.log.clone(),
+    );
+
+    // nothing new to save, but the committed entry has to be applied again
+    let first = node.ready();
+    assert_eq!(first.hard_state, None);
+    assert!(first.entries.is_empty());
+    assert!(first.messages.is_empty());
+    assert_eq!(first.committed, entries[..1]);
+
+    // node 2 asks in the same term, its log is fine so only the saved vote can stop it
+    node.react_on(Message {
+        from: NodeId(2),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::RequestVote {
+            last_log_index: LogIndex(2),
+            last_log_term: Term(1),
+        },
+    });
+    let reply = node.ready().messages;
+    assert_eq!(reply.len(), 1);
+    assert_eq!(
+        reply[0].kind,
+        MessageKind::RequestVoteResponse {
+            vote_granted: false
+        },
+        "voted twice in term 1"
+    );
 }

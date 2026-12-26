@@ -7,6 +7,14 @@ use concordia::types::{Entry, NodeId, Term};
 
 use crate::storage::MemStorage;
 
+const HEARTBEAT_TIMEOUT: u64 = 2;
+const LEADER_SILENCE_LIMIT: u64 = 10;
+
+// different for every node, so they don't all start an election together
+fn election_timeout(id: NodeId) -> u64 {
+    LEADER_SILENCE_LIMIT + id.0 * 3
+}
+
 #[derive(Debug)]
 pub struct Cluster {
     pub nodes: Vec<RaftNode>,
@@ -35,18 +43,15 @@ impl Cluster {
         let mut nodes: Vec<RaftNode> = Vec::new();
 
         let ids: Vec<NodeId> = (0..n).map(NodeId).collect();
-        let heartbeat_timeout = 2;
-        let leader_silence_limit = 10;
 
         for id in ids.iter().copied() {
             let peers: Vec<NodeId> = ids.iter().copied().filter(|peer| *peer != id).collect();
-            let election_timeout = leader_silence_limit + id.0 * 3;
             nodes.push(RaftNode::new(
                 id,
                 peers,
-                election_timeout,
-                heartbeat_timeout,
-                leader_silence_limit,
+                election_timeout(id),
+                HEARTBEAT_TIMEOUT,
+                LEADER_SILENCE_LIMIT,
             ));
         }
         Self {
@@ -122,6 +127,30 @@ impl Cluster {
     pub fn kill(&mut self, id: NodeId) {
         self.down.insert(id);
         self.nodes[id.0 as usize].take_messages();
+    }
+
+    // bring a crashed node back with only what its disk has, its state machine starts empty
+    pub fn restart(&mut self, id: NodeId) {
+        assert!(self.down.remove(&id), "node {} is not down", id.0);
+
+        let i = id.0 as usize;
+        let peers: Vec<NodeId> = self
+            .nodes
+            .iter()
+            .map(|n| n.id())
+            .filter(|peer| *peer != id)
+            .collect();
+
+        self.nodes[i] = RaftNode::restart(
+            id,
+            peers,
+            election_timeout(id),
+            HEARTBEAT_TIMEOUT,
+            LEADER_SILENCE_LIMIT,
+            self.storages[i].hard_state.clone(),
+            self.storages[i].log.clone(),
+        );
+        self.applied[i].clear();
     }
 
     pub fn isolate(&mut self, id: NodeId) {
