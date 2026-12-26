@@ -1,5 +1,6 @@
-use crate::node::RaftNode;
-use crate::types::{LogIndex, Snapshot};
+use crate::message::{Message, MessageKind};
+use crate::node::{RaftNode, Role};
+use crate::types::{LogIndex, NodeId, Snapshot, Term};
 
 impl RaftNode {
     // the app gives its data up to index, the node keeps it and deletes the log entries it covers
@@ -21,5 +22,62 @@ impl RaftNode {
         });
 
         self.log.retain(|entry| entry.index > index);
+    }
+
+    pub(super) fn handle_install_snapshot(&mut self, from: NodeId, term: Term, snapshot: Snapshot) {
+        // leader is from the past and has to be declined
+        if term < self.current_term {
+            self.outbox.push(Message {
+                from: self.id,
+                to: from,
+                term: self.current_term,
+                kind: MessageKind::AppendEntriesResponse {
+                    accepted: false,
+                    last_matching_index: LogIndex(0),
+                },
+            });
+            return;
+        }
+
+        // a real leader exists in my term, reset the timer and give up any candidacy
+        self.election_elapsed = 0;
+        if matches!(self.role, Role::Candidate | Role::PreCandidate) {
+            self.role = Role::Follower;
+        }
+
+        let last_index = snapshot.last_index;
+
+        // everything in a snapshot is committed, so compare it with what i have committed
+        // my last log index can be higher only because of wrong entries, then i would skip a snapshot i need
+        if last_index > self.commit_index {
+            let same_entry = self
+                .log
+                .iter()
+                .any(|entry| entry.index == last_index && entry.term == snapshot.last_term);
+
+            // if my entry there is a different one, then whatever i have after it is wrong too
+            if same_entry {
+                self.log.retain(|entry| entry.index > last_index);
+                self.persistent_index = self.persistent_index.max(last_index);
+            } else {
+                self.log.clear();
+                self.persistent_index = last_index;
+            }
+
+            self.snapshot = Some(snapshot);
+            self.commit_index = last_index;
+            self.last_applied = last_index;
+        }
+
+        // even if i skipped it, i have everything till there
+        self.outbox.push(Message {
+            from: self.id,
+            to: from,
+            term: self.current_term,
+            kind: MessageKind::AppendEntriesResponse {
+                accepted: true,
+                last_matching_index: last_index,
+            },
+        });
     }
 }

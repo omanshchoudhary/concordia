@@ -231,6 +231,9 @@ impl RaftNode {
                 accepted,
                 last_matching_index,
             ),
+            MessageKind::InstallSnapshot { snapshot } => {
+                self.handle_install_snapshot(message.from, message.term, snapshot)
+            }
         }
     }
 

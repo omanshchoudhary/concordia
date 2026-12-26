@@ -29,6 +29,22 @@ impl RaftNode {
             }
 
             let next = self.next_index[&peer];
+
+            // the entries this peer needs are deleted already, so send it the snapshot instead
+            if let Some(snapshot) = &self.snapshot
+                && next <= snapshot.last_index
+            {
+                self.outbox.push(Message {
+                    from: self.id,
+                    to: peer,
+                    term: self.current_term,
+                    kind: MessageKind::InstallSnapshot {
+                        snapshot: snapshot.clone(),
+                    },
+                });
+                continue;
+            }
+
             let prev_log_index = LogIndex(next.0 - 1);
 
             // the previous entry may be deleted already, then the snapshot still has its term

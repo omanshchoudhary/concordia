@@ -1,4 +1,4 @@
-use crate::types::{Entry, LogIndex, NodeId, Term};
+use crate::types::{Entry, LogIndex, NodeId, Snapshot, Term};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MessageKind {
@@ -29,6 +29,9 @@ pub enum MessageKind {
     AppendEntriesResponse {
         accepted: bool,
         last_matching_index: LogIndex, // on accept, how far my log matches the leader's, ignored on reject
+    },
+    InstallSnapshot {
+        snapshot: Snapshot,
     },
 }
 

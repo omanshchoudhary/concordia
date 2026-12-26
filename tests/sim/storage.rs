@@ -33,7 +33,16 @@ impl Storage for MemStorage {
         // save the snapshot first, only then delete the entries it covers
         if let Some(snapshot) = &ready.snapshot {
             self.snapshot = Some(snapshot.clone());
-            self.log.retain(|entry| entry.index > snapshot.last_index);
+
+            // same rule as the node, a different entry there means the rest is wrong too
+            let same_entry = self.log.iter().any(|entry| {
+                entry.index == snapshot.last_index && entry.term == snapshot.last_term
+            });
+            if same_entry {
+                self.log.retain(|entry| entry.index > snapshot.last_index);
+            } else {
+                self.log.clear();
+            }
         }
 
         // the first new entry says where the node cut its log, drop mine from there on

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
 use concordia::storage::Storage;
-use concordia::types::{Entry, NodeId, Term};
+use concordia::types::{Entry, LogIndex, NodeId, Term};
 
 use crate::app;
 use crate::storage::MemStorage;
@@ -88,6 +88,14 @@ impl Cluster {
             }
             let ready = node.ready();
             storage.save(&ready);
+
+            // a snapshot ahead of the app came from the leader, load it, my own is never ahead
+            if let Some(snapshot) = &ready.snapshot {
+                let app_index = applied.last().map_or(LogIndex(0), |entry| entry.index);
+                if snapshot.last_index > app_index {
+                    *applied = app::from_bytes(&snapshot.data);
+                }
+            }
 
             // apply only after the save, the pretend state machine is just a list
             applied.extend(ready.committed.iter().cloned());

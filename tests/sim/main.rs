@@ -751,3 +751,247 @@ fn crash_before_deleting_old_entries_does_not_apply_twice() {
 
     assert_eq!(node.ready().committed, entries[4..5]);
 }
+
+#[test]
+fn far_behind_follower_gets_a_snapshot() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, term) = cluster.leaders()[0];
+    let follower = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != leader)
+        .unwrap();
+    let f = follower.0 as usize;
+
+    cluster.client_command(b"a".to_vec());
+    cluster.run(10);
+    cluster.kill(follower);
+
+    // the follower has 1 and 2, the leader deletes 1 to 4 and keeps only 5
+    cluster.client_command(b"b".to_vec());
+    cluster.client_command(b"c".to_vec());
+    cluster.run(10);
+    cluster.take_snapshot(leader);
+    cluster.client_command(b"d".to_vec());
+    cluster.run(10);
+
+    cluster.restart(follower);
+    cluster.run(20);
+
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+    let snapshot = cluster.storages[f].snapshot.as_ref().expect("no snapshot");
+    assert_eq!(snapshot.last_index, LogIndex(4));
+    assert_eq!(cluster.storages[f].log.len(), 1);
+    assert_eq!(cluster.applied[f].len(), 5, "{}", cluster.snapshot());
+    assert_eq!(cluster.applied[f], cluster.applied[leader.0 as usize]);
+}
+
+#[test]
+fn new_leader_steps_back_until_it_has_to_send_a_snapshot() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (old_leader, _) = cluster.leaders()[0];
+    let follower = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != old_leader)
+        .unwrap();
+    let f = follower.0 as usize;
+    cluster.kill(follower);
+
+    cluster.client_command(b"a".to_vec());
+    cluster.client_command(b"b".to_vec());
+    cluster.run(10);
+    let live: Vec<NodeId> = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .filter(|id| *id != follower)
+        .collect();
+    for id in live {
+        cluster.take_snapshot(id);
+    }
+    cluster.client_command(b"c".to_vec());
+    cluster.run(10);
+
+    // the new leader assumes the follower has everything and has to find out
+    cluster.kill(old_leader);
+    cluster.run(60);
+    let (new_leader, _) = cluster.leaders()[0];
+    assert_ne!(new_leader, old_leader);
+
+    cluster.restart(follower);
+    cluster.run(40);
+
+    assert!(cluster.storages[f].snapshot.is_some());
+    // noop, a, b, c, the new leader's noop
+    assert_eq!(cluster.applied[f].len(), 5, "{}", cluster.snapshot());
+    assert_eq!(cluster.applied[f], cluster.applied[new_leader.0 as usize]);
+}
+
+// node 0 with entries 1 to 6 from term 1, committed till 2, everything saved
+fn follower_with_six_entries() -> (RaftNode, MemStorage) {
+    let mut node = RaftNode::new(NodeId(0), vec![NodeId(1), NodeId(2)], 13, 2, 10);
+    let mut disk = MemStorage::new();
+    let entries: Vec<Entry> = (1..=6)
+        .map(|i| Entry {
+            term: Term(1),
+            index: LogIndex(i),
+            payload: EntryPayload::NoOp,
+        })
+        .collect();
+    node.react_on(Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(0),
+            prev_log_term: Term(0),
+            entries,
+            leader_commit_index: LogIndex(2),
+        },
+    });
+    disk.save(&node.ready());
+    (node, disk)
+}
+
+fn install_snapshot(term: u64, last_index: u64, last_term: u64) -> Message {
+    Message {
+        from: NodeId(2),
+        to: NodeId(0),
+        term: Term(term),
+        kind: MessageKind::InstallSnapshot {
+            snapshot: Snapshot {
+                last_index: LogIndex(last_index),
+                last_term: Term(last_term),
+                data: b"data".to_vec(),
+            },
+        },
+    }
+}
+
+fn reply(accepted: bool, last_matching_index: u64) -> MessageKind {
+    MessageKind::AppendEntriesResponse {
+        accepted,
+        last_matching_index: LogIndex(last_matching_index),
+    }
+}
+
+#[test]
+fn snapshot_removes_wrong_entries_after_it() {
+    let (mut node, mut disk) = follower_with_six_entries();
+
+    // entry 4 was from term 2 for everyone else, so my 3 to 6 are wrong
+    node.react_on(install_snapshot(3, 4, 2));
+    assert!(node.log().is_empty());
+    assert_eq!(node.last_log_index(), LogIndex(4));
+    assert_eq!(node.last_log_term(), Term(2));
+
+    let ready = node.ready();
+    assert_eq!(ready.messages[0].kind, reply(true, 4));
+    assert!(ready.committed.is_empty());
+    disk.save(&ready);
+    assert!(disk.log.is_empty(), "wrong entries stayed on disk");
+    assert_eq!(disk.hard_state.commit_index, LogIndex(4));
+
+    // the leader's own entry 5 has to reach the disk
+    node.react_on(Message {
+        from: NodeId(2),
+        to: NodeId(0),
+        term: Term(3),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(4),
+            prev_log_term: Term(2),
+            entries: vec![Entry {
+                term: Term(3),
+                index: LogIndex(5),
+                payload: EntryPayload::NoOp,
+            }],
+            leader_commit_index: LogIndex(4),
+        },
+    });
+    disk.save(&node.ready());
+    assert_eq!(disk.log, node.log());
+    assert_eq!(disk.log.len(), 1);
+
+    // a late older snapshot changes nothing
+    node.react_on(install_snapshot(3, 3, 2));
+    let ready = node.ready();
+    assert_eq!(ready.messages[0].kind, reply(true, 3));
+    assert_eq!(ready.snapshot, None);
+    assert_eq!(node.last_log_index(), LogIndex(5));
+
+    // and an old leader is declined
+    node.react_on(install_snapshot(2, 9, 2));
+    let ready = node.ready();
+    assert_eq!(ready.messages[0].kind, reply(false, 0));
+    assert_eq!(ready.snapshot, None);
+}
+
+#[test]
+fn snapshot_keeps_right_entries_after_it() {
+    let (mut node, mut disk) = follower_with_six_entries();
+
+    node.react_on(install_snapshot(1, 4, 1));
+    disk.save(&node.ready());
+
+    let kept: Vec<LogIndex> = node.log().iter().map(|entry| entry.index).collect();
+    assert_eq!(kept, vec![LogIndex(5), LogIndex(6)]);
+    assert_eq!(disk.log, node.log());
+}
+
+#[test]
+fn entry_right_after_a_snapshot_is_saved_too() {
+    let (mut node, mut disk) = follower_with_six_entries();
+
+    // both arrive before the next ready
+    node.react_on(install_snapshot(3, 4, 2));
+    node.react_on(Message {
+        from: NodeId(2),
+        to: NodeId(0),
+        term: Term(3),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(4),
+            prev_log_term: Term(2),
+            entries: vec![Entry {
+                term: Term(3),
+                index: LogIndex(5),
+                payload: EntryPayload::NoOp,
+            }],
+            leader_commit_index: LogIndex(4),
+        },
+    });
+    disk.save(&node.ready());
+
+    assert_eq!(node.log().len(), 1);
+    assert_eq!(disk.log, node.log(), "entry 5 never reached the disk");
+}
+
+#[test]
+fn snapshot_counts_as_hearing_from_the_leader() {
+    let (mut node, _) = follower_with_six_entries();
+
+    // one tick before the timeout of 13 a snapshot arrives, so the wait starts again
+    for _ in 0..12 {
+        node.tick();
+    }
+    node.react_on(install_snapshot(1, 4, 1));
+    for _ in 0..12 {
+        node.tick();
+    }
+    assert_eq!(node.role(), Role::Follower);
+
+    // now it times out, and a snapshot from a real leader ends its try
+    node.tick();
+    assert_eq!(node.role(), Role::PreCandidate);
+    node.react_on(install_snapshot(1, 4, 1));
+    assert_eq!(node.role(), Role::Follower);
+}
