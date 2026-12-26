@@ -1,5 +1,5 @@
 use crate::message::Message;
-use crate::types::{Entry, LogIndex, NodeId, Term};
+use crate::types::{Entry, LogIndex, NodeId, Snapshot, Term};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HardState {
@@ -14,6 +14,9 @@ pub struct Ready {
 
     // entries that are in log but not persistent in disk
     pub entries: Vec<Entry>,
+
+    // new snapshot to save to disk, the entries it covers can be deleted from there after that
+    pub snapshot: Option<Snapshot>,
 
     // send these only after hard_state and entries are saved to disk, like a transaction writing to the WAL first
     pub messages: Vec<Message>,

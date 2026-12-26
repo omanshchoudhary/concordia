@@ -79,6 +79,9 @@ pub struct RaftNode {
 
     // index of the last entry given out in a ready
     persistent_index: LogIndex,
+
+    // last index of the snapshot which is in disk
+    persistent_snapshot_index: LogIndex,
 }
 
 impl RaftNode {
@@ -115,6 +118,7 @@ impl RaftNode {
                 commit_index: LogIndex(0),
             },
             persistent_index: LogIndex(0),
+            persistent_snapshot_index: LogIndex(0),
         }
     }
 
@@ -127,6 +131,7 @@ impl RaftNode {
         leader_silence_limit: u64,
         hard_state: HardState,
         log: Vec<Entry>,
+        snapshot: Option<Snapshot>,
     ) -> Self {
         let mut node = Self::new(
             id,
@@ -141,6 +146,13 @@ impl RaftNode {
         node.voted_for = hard_state.voted_for;
         node.commit_index = hard_state.commit_index;
         node.log = log;
+
+        // the app already has everything till the snapshot, so apply only what comes after it
+        if let Some(snapshot) = snapshot {
+            node.last_applied = snapshot.last_index;
+            node.persistent_snapshot_index = snapshot.last_index;
+            node.snapshot = Some(snapshot);
+        }
 
         // the log came from disk, so all of it is already persistent
         node.persistent_index = node.last_log_index();
@@ -243,6 +255,15 @@ impl RaftNode {
             .collect();
         self.persistent_index = self.last_log_index();
 
+        // if current snapshot last index is greater than the persistent snapshot index then only we send it, otherwise not
+        let snapshot = match &self.snapshot {
+            Some(snapshot) if snapshot.last_index > self.persistent_snapshot_index => {
+                self.persistent_snapshot_index = snapshot.last_index;
+                Some(snapshot.clone())
+            }
+            _ => None,
+        };
+
         // these are recent committed entries going to be applied in state machine
         let committed: Vec<Entry> = self
             .log
@@ -255,6 +276,7 @@ impl RaftNode {
         Ready {
             hard_state,
             entries,
+            snapshot,
             messages: std::mem::take(&mut self.outbox),
             committed,
         }

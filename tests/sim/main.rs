@@ -1,10 +1,12 @@
+mod app;
 mod cluster;
 mod storage;
 
 use concordia::message::{Message, MessageKind};
 use concordia::node::{RaftNode, Role};
+use concordia::ready::HardState;
 use concordia::storage::Storage;
-use concordia::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
+use concordia::types::{Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
 use cluster::Cluster;
 use storage::MemStorage;
@@ -460,6 +462,7 @@ fn restarted_node_does_not_vote_twice() {
         10,
         disk.hard_state.clone(),
         disk.log.clone(),
+        disk.snapshot.clone(),
     );
 
     // nothing new to save, but the committed entry has to be applied again
@@ -577,4 +580,174 @@ fn late_message_does_not_bring_back_deleted_entries() {
         })
         .collect();
     assert_eq!(accepted, vec![false, true]);
+}
+
+#[test]
+fn snapshot_is_saved_once_and_loaded_on_restart() {
+    let mut node = RaftNode::new(NodeId(0), vec![NodeId(1), NodeId(2)], 13, 2, 10);
+    let mut disk = MemStorage::new();
+    let entries: Vec<Entry> = (1..=6)
+        .map(|i| Entry {
+            term: Term(1),
+            index: LogIndex(i),
+            payload: EntryPayload::NoOp,
+        })
+        .collect();
+
+    // log is 1 to 6, applied till 5
+    node.react_on(Message {
+        from: NodeId(1),
+        to: NodeId(0),
+        term: Term(1),
+        kind: MessageKind::AppendEntries {
+            prev_log_index: LogIndex(0),
+            prev_log_term: Term(0),
+            entries: entries.clone(),
+            leader_commit_index: LogIndex(5),
+        },
+    });
+    disk.save(&node.ready());
+    assert_eq!(disk.log, entries);
+
+    node.take_snapshot(LogIndex(4), b"data".to_vec());
+    disk.save(&node.ready());
+    let saved = disk.snapshot.clone().expect("snapshot not on disk");
+    assert_eq!(saved.last_index, LogIndex(4));
+    assert_eq!(saved.last_term, Term(1));
+    assert_eq!(saved.data, b"data");
+    assert_eq!(disk.log, entries[4..]);
+    assert_eq!(node.ready().snapshot, None, "handed out twice");
+
+    let mut node = RaftNode::restart(
+        NodeId(0),
+        vec![NodeId(1), NodeId(2)],
+        13,
+        2,
+        10,
+        disk.hard_state.clone(),
+        disk.log.clone(),
+        disk.snapshot.clone(),
+    );
+
+    // only 5 is left to apply, and nothing has to be saved again
+    let first = node.ready();
+    assert_eq!(first.committed, entries[4..5]);
+    assert_eq!(first.snapshot, None);
+    assert_eq!(first.hard_state, None);
+    assert!(first.entries.is_empty());
+}
+
+#[test]
+fn restarted_follower_continues_from_its_snapshot() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (leader, term) = cluster.leaders()[0];
+    let follower = cluster
+        .nodes
+        .iter()
+        .map(|n| n.id())
+        .find(|id| *id != leader)
+        .unwrap();
+    let f = follower.0 as usize;
+
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+    cluster.take_snapshot(follower);
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    // noop and x=1 are in the snapshot, only y=2 is still in the log on disk
+    assert_eq!(cluster.storages[f].log.len(), 1);
+    assert_eq!(cluster.storages[f].log[0].index, LogIndex(3));
+
+    cluster.kill(follower);
+    cluster.client_command(b"z=3".to_vec());
+    cluster.run(10);
+    cluster.restart(follower);
+    assert_eq!(cluster.applied[f].len(), 2, "app didn't load the snapshot");
+
+    cluster.run(20);
+    assert_eq!(
+        cluster.leaders(),
+        vec![(leader, term)],
+        "{}",
+        cluster.snapshot()
+    );
+    assert_eq!(cluster.applied[f].len(), 4, "{}", cluster.snapshot());
+    assert_eq!(cluster.applied[f], cluster.applied[leader.0 as usize]);
+}
+
+#[test]
+fn full_restart_with_only_snapshots_on_disk() {
+    let mut cluster = Cluster::new(5);
+    cluster.run(30);
+    let (_, old_term) = cluster.leaders()[0];
+    cluster.client_command(b"x=1".to_vec());
+    cluster.run(10);
+    let before = cluster.applied[0].clone();
+
+    let ids: Vec<NodeId> = cluster.nodes.iter().map(|n| n.id()).collect();
+    for id in ids.iter().copied() {
+        cluster.take_snapshot(id);
+    }
+    cluster.run(1);
+    for id in ids.iter().copied() {
+        assert!(cluster.storages[id.0 as usize].log.is_empty());
+        cluster.kill(id);
+    }
+    for id in ids.iter().copied() {
+        cluster.restart(id);
+    }
+
+    cluster.run(60);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert!(leaders[0].1 > old_term, "{}", cluster.snapshot());
+    cluster.client_command(b"y=2".to_vec());
+    cluster.run(10);
+
+    // noop and x=1 from the snapshot, then the new leader's noop and y=2
+    for (i, applied) in cluster.applied.iter().enumerate() {
+        assert_eq!(applied.len(), 4, "node {i}: {}", cluster.snapshot());
+        assert_eq!(applied[..2], before[..], "node {i}");
+        assert_eq!(applied[2].index, LogIndex(3), "node {i}");
+        assert_eq!(
+            applied[3].payload,
+            EntryPayload::Normal(b"y=2".to_vec()),
+            "node {i}"
+        );
+    }
+}
+
+#[test]
+fn crash_before_deleting_old_entries_does_not_apply_twice() {
+    let entries: Vec<Entry> = (1..=6)
+        .map(|i| Entry {
+            term: Term(1),
+            index: LogIndex(i),
+            payload: EntryPayload::NoOp,
+        })
+        .collect();
+
+    // the snapshot till 4 was saved, but the disk still has 1 to 6
+    let mut node = RaftNode::restart(
+        NodeId(0),
+        vec![NodeId(1), NodeId(2)],
+        13,
+        2,
+        10,
+        HardState {
+            current_term: Term(1),
+            voted_for: None,
+            commit_index: LogIndex(5),
+        },
+        entries.clone(),
+        Some(Snapshot {
+            last_index: LogIndex(4),
+            last_term: Term(1),
+            data: b"data".to_vec(),
+        }),
+    );
+
+    assert_eq!(node.ready().committed, entries[4..5]);
 }

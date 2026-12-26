@@ -5,6 +5,7 @@ use concordia::node::{RaftNode, Role};
 use concordia::storage::Storage;
 use concordia::types::{Entry, NodeId, Term};
 
+use crate::app;
 use crate::storage::MemStorage;
 
 const HEARTBEAT_TIMEOUT: u64 = 2;
@@ -129,7 +130,14 @@ impl Cluster {
         self.nodes[id.0 as usize].take_messages();
     }
 
-    // bring a crashed node back with only what its disk has, its state machine starts empty
+    // the node's app snapshots everything it has applied so far
+    pub fn take_snapshot(&mut self, id: NodeId) {
+        let i = id.0 as usize;
+        let last = self.applied[i].last().expect("nothing applied yet");
+        self.nodes[i].take_snapshot(last.index, app::to_bytes(&self.applied[i]));
+    }
+
+    // bring a crashed node back with only what its disk has, its app starts from the saved snapshot
     pub fn restart(&mut self, id: NodeId) {
         assert!(self.down.remove(&id), "node {} is not down", id.0);
 
@@ -149,8 +157,12 @@ impl Cluster {
             LEADER_SILENCE_LIMIT,
             self.storages[i].hard_state.clone(),
             self.storages[i].log.clone(),
+            self.storages[i].snapshot.clone(),
         );
-        self.applied[i].clear();
+        self.applied[i] = match &self.storages[i].snapshot {
+            Some(snapshot) => app::from_bytes(&snapshot.data),
+            None => Vec::new(),
+        };
     }
 
     pub fn isolate(&mut self, id: NodeId) {
