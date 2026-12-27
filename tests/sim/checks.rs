@@ -101,8 +101,6 @@ impl Checks {
         let saved_term = server.disk.hard_state.current_term;
         if term > saved_term && self.leader_of_term.get(&term) == Some(&id) {
             self.leader_of_term.remove(&term);
-            self.saved_entries
-                .retain(|(_, entry_term), _| *entry_term != term);
         }
     }
 

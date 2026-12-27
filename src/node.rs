@@ -239,6 +239,13 @@ impl RaftNode {
         // nodes may have been added or removed before the crash, so use the config list from my log or snapshot
         node.update_members();
 
+        // the crash may have come after entries of a newer term were saved but before the hard state
+        // with the old term i would start an election in a term that already has a leader
+        if node.last_log_term() > node.current_term {
+            node.current_term = node.last_log_term();
+            node.voted_for = None;
+        }
+
         // the log came from disk, so all of it is already persistent
         node.persistent_index = node.last_log_index();
         node.prev_hard_state = hard_state;

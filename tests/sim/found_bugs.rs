@@ -5,10 +5,20 @@ use concordia::node::{RaftNode, Role};
 use concordia::types::{ClusterConfig, Entry, EntryPayload, LogIndex, NodeId, Term};
 
 use crate::cluster::Cluster;
+use crate::storage::Piece;
 
 const A: NodeId = NodeId(0);
 const B: NodeId = NodeId(1);
 const C: NodeId = NodeId(2);
+const D: NodeId = NodeId(3);
+
+// one round, only the messages that `arrives` likes get through
+fn play_round(cluster: &mut Cluster, arrives: impl Fn(&Message) -> bool) {
+    cluster.tick_all();
+    cluster.collect();
+    cluster.in_flight_messages.retain(arrives);
+    cluster.deliver_all();
+}
 
 #[test]
 fn old_reject_does_not_confirm_a_read() {
@@ -131,6 +141,76 @@ fn catching_up_needs_few_messages() {
         cluster.deliver_all();
         assert!(sent < 200, "{sent} messages and still not caught up");
     }
+}
+
+#[test]
+fn crash_in_a_save_does_not_give_two_leaders_in_one_term() {
+    let mut cluster = Cluster::new(3);
+    let c_is_cut_off = |message: &Message| message.from != C && message.to != C;
+
+    // C asks for a pre-vote in term 0, the yes from A is very late
+    let mut late_yes = None;
+    while late_yes.is_none() {
+        cluster.tick_all();
+        cluster.collect();
+        for message in std::mem::take(&mut cluster.in_flight_messages) {
+            match message.kind {
+                MessageKind::PreVoteRequest { .. } if (message.from, message.to) == (C, A) => {
+                    cluster.nodes[0].react_on(message);
+                }
+                MessageKind::PreVoteResponse { vote_granted: true } => late_yes = Some(message),
+                _ => {}
+            }
+        }
+    }
+
+    // A wins term 1 with B, adds D and removes B
+    while cluster.leaders().is_empty() {
+        play_round(&mut cluster, c_is_cut_off);
+    }
+    assert_eq!(cluster.leaders(), [(A, Term(1))]);
+    assert_eq!(cluster.join(), D);
+    for change in [RaftNode::add_learner, RaftNode::promote_learner] {
+        (0..10).for_each(|_| play_round(&mut cluster, c_is_cut_off));
+        assert!(change(&mut cluster.nodes[0], D));
+    }
+    (0..10).for_each(|_| play_round(&mut cluster, c_is_cut_off));
+    assert!(cluster.nodes[0].remove_node(B));
+    (0..10).for_each(|_| play_round(&mut cluster, c_is_cut_off));
+
+    // B is not needed any more
+    cluster.kill(B);
+
+    // C gets all of it at once and crashes before the hard state with term 1 is saved
+    while cluster.node(C).log().is_empty() {
+        play_round(&mut cluster, |_| true);
+    }
+    let ready = cluster.nodes[2].ready();
+    let mut pieces = cluster.storages[2].pieces(&ready);
+    assert_eq!(pieces.pop(), Some(Piece::HardState));
+    cluster.storages[2].save_partly(&ready, &pieces);
+    cluster.kill(C);
+    cluster.restart(C);
+
+    // A is cut off, and the late yes comes when C asks again
+    let a_is_cut_off = |message: &Message| message.from != A && message.to != A;
+    for _ in 0..40 {
+        play_round(&mut cluster, a_is_cut_off);
+        if cluster.node(C).role() == Role::PreCandidate
+            && let Some(message) = late_yes.take()
+        {
+            cluster.nodes[2].react_on(message);
+        }
+    }
+
+    // each leader gets a command, then the network is fine again
+    for (id, _) in cluster.leaders() {
+        cluster.nodes[id.0 as usize].accept_client_command(id.0, 1, b"x".to_vec());
+    }
+    (0..10).for_each(|_| play_round(&mut cluster, a_is_cut_off));
+    cluster.run(60);
+    let len = cluster.applied[0].len().min(cluster.applied[3].len());
+    assert_eq!(cluster.applied[0][..len], cluster.applied[3][..len]);
 }
 
 #[test]
