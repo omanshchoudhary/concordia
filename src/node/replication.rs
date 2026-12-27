@@ -76,6 +76,9 @@ impl RaftNode {
                 },
             });
         }
+
+        // mostly runs on a follower's reply, but a leader that is alone never gets one, so check here too
+        self.update_commit_index();
     }
 
     pub(super) fn handle_append_entries(
