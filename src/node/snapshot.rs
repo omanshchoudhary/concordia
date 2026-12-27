@@ -31,6 +31,11 @@ impl RaftNode {
             .or_else(|| self.snapshot.as_ref().map(|old| old.config.clone()))
             .unwrap_or_else(|| self.starting_config.clone());
 
+        // i came with join and the first config list is after index, so i don't know who was in the cluster then
+        if config.voters.is_empty() {
+            return;
+        }
+
         // same here, self.last_applied_number can be newer than this snapshot
         // so start from the old snapshot's and add only the commands till index
         let mut last_applied_number = self
