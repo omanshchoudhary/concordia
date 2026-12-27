@@ -1,5 +1,6 @@
 mod app;
 mod cluster;
+mod membership;
 mod storage;
 
 use std::collections::BTreeSet;

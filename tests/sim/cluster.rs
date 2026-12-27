@@ -76,6 +76,26 @@ impl Cluster {
         }
     }
 
+    // start a new node while the others are running, it waits until the leader adds it
+    pub fn join(&mut self) -> NodeId {
+        let id = NodeId(self.nodes.len() as u64);
+
+        self.nodes.push(RaftNode::join(
+            id,
+            election_timeout(id),
+            HEARTBEAT_TIMEOUT,
+            LEADER_SILENCE_LIMIT,
+        ));
+        self.storages.push(MemStorage::new());
+        self.starting_configs.push(ClusterConfig {
+            voters: BTreeSet::new(),
+            learners: BTreeSet::new(),
+        });
+        self.applied.push(Vec::new());
+
+        id
+    }
+
     pub fn tick_all(&mut self) {
         for node in self.nodes.iter_mut() {
             if !self.down.contains(&node.id()) {
