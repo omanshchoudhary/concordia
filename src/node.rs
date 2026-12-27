@@ -210,6 +210,8 @@ impl RaftNode {
 
         // the app already has everything till the snapshot, so apply only what comes after it
         if let Some(snapshot) = snapshot {
+            // the crash may have come after the snapshot was saved but before the hard state
+            node.commit_index = node.commit_index.max(snapshot.last_index);
             node.last_applied = snapshot.last_index;
             node.last_applied_number = snapshot.last_applied_number.clone();
             node.persistent_snapshot_index = snapshot.last_index;
