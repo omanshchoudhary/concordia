@@ -21,6 +21,7 @@ impl RaftNode {
     // leader runs it to send each follower what it is missing, with nothing new it works as the heartbeat
     pub fn replicate_to_followers(&mut self) {
         let leader_commit_index = self.commit_index;
+        self.heartbeat_number += 1;
 
         // for every peer, create a separate append entries message with everything from its next index
         for peer in self.peers.iter().copied() {
@@ -40,6 +41,7 @@ impl RaftNode {
                     term: self.current_term,
                     kind: MessageKind::InstallSnapshot {
                         snapshot: snapshot.clone(),
+                        heartbeat_number: self.heartbeat_number,
                     },
                 });
                 continue;
@@ -73,12 +75,14 @@ impl RaftNode {
                     prev_log_term,
                     entries,
                     leader_commit_index,
+                    heartbeat_number: self.heartbeat_number,
                 },
             });
         }
 
         // mostly runs on a follower's reply, but a leader that is alone never gets one, so check here too
         self.update_commit_index();
+        self.confirm_reads();
     }
 
     pub(super) fn handle_append_entries(
@@ -89,6 +93,7 @@ impl RaftNode {
         prev_log_term: Term,
         entries: Vec<Entry>,
         leader_commit_index: LogIndex,
+        heartbeat_number: u64,
     ) {
         // leader is from the past and has to be declined
         if term < self.current_term {
@@ -99,6 +104,7 @@ impl RaftNode {
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
                     last_matching_index: LogIndex(0),
+                    heartbeat_number,
                 },
             });
             return;
@@ -131,6 +137,7 @@ impl RaftNode {
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
                     last_matching_index: LogIndex(0),
+                    heartbeat_number,
                 },
             });
             return;
@@ -187,6 +194,7 @@ impl RaftNode {
             kind: MessageKind::AppendEntriesResponse {
                 accepted: true,
                 last_matching_index,
+                heartbeat_number,
             },
         });
     }
@@ -197,6 +205,7 @@ impl RaftNode {
         term: Term,
         accepted: bool,
         last_matching_index: LogIndex,
+        heartbeat_number: u64,
     ) {
         // not a leader anymore, or a late reply from an older term of mine
         if self.role != Role::Leader || term < self.current_term {
@@ -207,6 +216,11 @@ impl RaftNode {
             return;
         };
         let known_matching = self.last_matching_index[&from];
+
+        // even a reject means this peer still sees me as its leader, a late reply must not move it backwards
+        let replied = self.last_replied_heartbeat.entry(from).or_insert(0);
+        *replied = (*replied).max(heartbeat_number);
+        self.confirm_reads();
 
         if accepted {
             // a late reply must not move the match backwards

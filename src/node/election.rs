@@ -124,6 +124,10 @@ impl RaftNode {
         self.role = Role::Leader;
         self.heartbeat_elapsed = 0;
 
+        // reads left from an earlier time as a leader, their clients are gone by now
+        self.pending_reads.clear();
+        self.last_replied_heartbeat.clear();
+
         // assume every peer has my whole log, nothing is confirmed yet
         self.next_index.clear();
         self.last_matching_index.clear();

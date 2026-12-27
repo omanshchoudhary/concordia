@@ -23,4 +23,7 @@ pub struct Ready {
 
     // entries that became committed since the last ready, to be applied to the state machine
     pub committed: Vec<Entry>,
+
+    // ids of the reads that are safe now, answer them after applying committed, nothing to save
+    pub reads: Vec<u64>,
 }

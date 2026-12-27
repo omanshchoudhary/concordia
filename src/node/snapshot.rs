@@ -39,7 +39,13 @@ impl RaftNode {
         self.log.retain(|entry| entry.index > index);
     }
 
-    pub(super) fn handle_install_snapshot(&mut self, from: NodeId, term: Term, snapshot: Snapshot) {
+    pub(super) fn handle_install_snapshot(
+        &mut self,
+        from: NodeId,
+        term: Term,
+        snapshot: Snapshot,
+        heartbeat_number: u64,
+    ) {
         // leader is from the past and has to be declined
         if term < self.current_term {
             self.outbox.push(Message {
@@ -49,6 +55,7 @@ impl RaftNode {
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
                     last_matching_index: LogIndex(0),
+                    heartbeat_number,
                 },
             });
             return;
@@ -95,6 +102,7 @@ impl RaftNode {
             kind: MessageKind::AppendEntriesResponse {
                 accepted: true,
                 last_matching_index: last_index,
+                heartbeat_number,
             },
         });
     }

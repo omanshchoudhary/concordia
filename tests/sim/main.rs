@@ -1,6 +1,7 @@
 mod app;
 mod cluster;
 mod membership;
+mod read;
 mod storage;
 
 use std::collections::BTreeSet;
@@ -451,6 +452,7 @@ fn restarted_node_does_not_vote_twice() {
             prev_log_term: Term(0),
             entries: entries.clone(),
             leader_commit_index: LogIndex(1),
+            heartbeat_number: 1,
         },
     });
     disk.save(&node.ready());
@@ -551,6 +553,7 @@ fn late_message_does_not_bring_back_deleted_entries() {
             prev_log_term: Term(prev_term),
             entries,
             leader_commit_index: LogIndex(5),
+            heartbeat_number: 1,
         },
     };
 
@@ -607,6 +610,7 @@ fn snapshot_is_saved_once_and_loaded_on_restart() {
             prev_log_term: Term(0),
             entries: entries.clone(),
             leader_commit_index: LogIndex(5),
+            heartbeat_number: 1,
         },
     });
     disk.save(&node.ready());
@@ -868,6 +872,7 @@ fn follower_with_six_entries() -> (RaftNode, MemStorage) {
             prev_log_term: Term(0),
             entries,
             leader_commit_index: LogIndex(2),
+            heartbeat_number: 1,
         },
     });
     disk.save(&node.ready());
@@ -886,6 +891,7 @@ fn install_snapshot(term: u64, last_index: u64, last_term: u64) -> Message {
                 config: three_voters(),
                 data: b"data".to_vec(),
             },
+            heartbeat_number: 1,
         },
     }
 }
@@ -894,6 +900,7 @@ fn reply(accepted: bool, last_matching_index: u64) -> MessageKind {
     MessageKind::AppendEntriesResponse {
         accepted,
         last_matching_index: LogIndex(last_matching_index),
+        heartbeat_number: 1,
     }
 }
 
@@ -928,6 +935,7 @@ fn snapshot_removes_wrong_entries_after_it() {
                 payload: EntryPayload::NoOp,
             }],
             leader_commit_index: LogIndex(4),
+            heartbeat_number: 1,
         },
     });
     disk.save(&node.ready());
@@ -979,6 +987,7 @@ fn entry_right_after_a_snapshot_is_saved_too() {
                 payload: EntryPayload::NoOp,
             }],
             leader_commit_index: LogIndex(4),
+            heartbeat_number: 1,
         },
     });
     disk.save(&node.ready());

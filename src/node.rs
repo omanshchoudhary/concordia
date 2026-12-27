@@ -1,6 +1,7 @@
 mod accessors;
 mod election;
 mod membership;
+mod read;
 mod replication;
 mod snapshot;
 
@@ -44,6 +45,19 @@ pub struct RaftNode {
 
     // highest log index known to match between my log and each peer's
     last_matching_index: BTreeMap<NodeId, LogIndex>,
+
+    // goes up every time i send to my followers as a leader
+    heartbeat_number: u64,
+
+    // highest heartbeat number each peer has replied to
+    last_replied_heartbeat: BTreeMap<NodeId, u64>,
+
+    // reads waiting until a majority confirms that i am still the leader
+    // (read id, first heartbeat number sent after the read came)
+    pending_reads: Vec<(u64, u64)>,
+
+    // reads that are confirmed, given out in the next ready
+    safe_reads: Vec<u64>,
 
     // messages waiting to be sent, a central controller delivers them to other nodes
     outbox: Vec<Message>,
@@ -114,6 +128,10 @@ impl RaftNode {
             pre_votes_received: BTreeSet::new(),
             next_index: BTreeMap::new(),
             last_matching_index: BTreeMap::new(),
+            heartbeat_number: 0,
+            last_replied_heartbeat: BTreeMap::new(),
+            pending_reads: Vec::new(),
+            safe_reads: Vec::new(),
             outbox: Vec::new(),
             current_term: Term(0),
             voted_for: None,
@@ -265,6 +283,7 @@ impl RaftNode {
                 prev_log_term,
                 entries,
                 leader_commit_index,
+                heartbeat_number,
             } => self.handle_append_entries(
                 message.from,
                 message.term,
@@ -272,18 +291,24 @@ impl RaftNode {
                 prev_log_term,
                 entries,
                 leader_commit_index,
+                heartbeat_number,
             ),
             MessageKind::AppendEntriesResponse {
                 accepted,
                 last_matching_index,
+                heartbeat_number,
             } => self.handle_append_entries_response(
                 message.from,
                 message.term,
                 accepted,
                 last_matching_index,
+                heartbeat_number,
             ),
-            MessageKind::InstallSnapshot { snapshot } => {
-                self.handle_install_snapshot(message.from, message.term, snapshot)
+            MessageKind::InstallSnapshot {
+                snapshot,
+                heartbeat_number,
+            } => {
+                self.handle_install_snapshot(message.from, message.term, snapshot, heartbeat_number)
             }
         }
     }
@@ -333,6 +358,7 @@ impl RaftNode {
             snapshot,
             messages: std::mem::take(&mut self.outbox),
             committed,
+            reads: std::mem::take(&mut self.safe_reads),
         }
     }
 }

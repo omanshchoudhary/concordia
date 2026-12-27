@@ -51,16 +51,7 @@ impl RaftNode {
             return false;
         }
 
-        // if the last committed entry is not from my term, then i have not committed anything as a leader yet
-        let committed_in_my_term = self
-            .log
-            .iter()
-            .any(|entry| entry.index == self.commit_index && entry.term == self.current_term)
-            || self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot.last_index == self.commit_index && snapshot.last_term == self.current_term
-            });
-
-        if !committed_in_my_term {
+        if !self.has_committed_in_my_term() {
             return false;
         }
 

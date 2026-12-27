@@ -29,6 +29,9 @@ pub struct Cluster {
     // what each node applied to its pretend state machine, same order as nodes
     pub applied: Vec<Vec<Entry>>,
 
+    // reads each node said are safe to answer, same order as nodes
+    pub safe_reads: Vec<Vec<u64>>,
+
     pub in_flight_messages: Vec<Message>,
 
     // nodes that are crashed, they don't tick and every message to them is lost
@@ -69,6 +72,7 @@ impl Cluster {
             storages: (0..n).map(|_| MemStorage::new()).collect(),
             starting_configs: vec![starting_config; n as usize],
             applied: (0..n).map(|_| Vec::new()).collect(),
+            safe_reads: (0..n).map(|_| Vec::new()).collect(),
             in_flight_messages: Vec::new(),
             down: BTreeSet::new(),
             isolated: BTreeSet::new(),
@@ -92,6 +96,7 @@ impl Cluster {
             learners: BTreeSet::new(),
         });
         self.applied.push(Vec::new());
+        self.safe_reads.push(Vec::new());
 
         id
     }
@@ -106,11 +111,12 @@ impl Cluster {
 
     // takes each node's ready in id order, saves it to disk, then queues its messages
     pub fn collect(&mut self) {
-        for ((node, storage), applied) in self
+        for (((node, storage), applied), safe_reads) in self
             .nodes
             .iter_mut()
             .zip(self.storages.iter_mut())
             .zip(self.applied.iter_mut())
+            .zip(self.safe_reads.iter_mut())
         {
             // if down just leave it, otherwise save whatever is there, but if not in the network don't send its msgs
             if self.down.contains(&node.id()) {
@@ -129,6 +135,7 @@ impl Cluster {
 
             // apply only after the save, the pretend state machine is just a list
             applied.extend(ready.committed.iter().cloned());
+            safe_reads.extend(ready.reads.iter().copied());
 
             if self.isolated.contains(&node.id()) {
                 continue;
