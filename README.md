@@ -11,6 +11,15 @@ A Raft consensus library for Rust, built as a pure, deterministic state machine.
 > **Status:** complete and tested by simulation, but not used in production yet.
 > The API may still change.
 
+## Install
+
+```sh
+cargo add concordia
+```
+
+It is on [crates.io](https://crates.io/crates/concordia), and the API docs are on
+[docs.rs](https://docs.rs/concordia).
+
 ## Design
 
 The core does no I/O: no async runtime, no sockets, no timers, no disk. You feed
