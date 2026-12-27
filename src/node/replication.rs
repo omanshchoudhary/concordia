@@ -29,69 +29,73 @@ impl RaftNode {
 
     // leader runs it to send each follower what it is missing, with nothing new it works as the heartbeat
     pub fn replicate_to_followers(&mut self) {
-        let leader_commit_index = self.commit_index;
         self.heartbeat_number += 1;
 
-        // for every peer, create a separate append entries message with everything from its next index
-        for peer in self.peers.iter().copied() {
+        for peer in self.peers.clone() {
             if peer == self.id {
                 continue;
             }
 
-            let next = self.next_index[&peer];
-
-            // the entries this peer needs are deleted already, so send it the snapshot instead
-            if let Some(snapshot) = &self.snapshot
-                && next <= snapshot.last_index
-            {
-                self.outbox.push(Message {
-                    from: self.id,
-                    to: peer,
-                    term: self.current_term,
-                    kind: MessageKind::InstallSnapshot {
-                        snapshot: snapshot.clone(),
-                        heartbeat_number: self.heartbeat_number,
-                    },
-                });
-                continue;
-            }
-
-            let prev_log_index = LogIndex(next.0 - 1);
-
-            // the previous entry may be deleted already, then the snapshot still has its term
-            let prev_log_term = match &self.snapshot {
-                Some(snapshot) if snapshot.last_index == prev_log_index => snapshot.last_term,
-                _ => self
-                    .log
-                    .iter()
-                    .find(|entry| entry.index == prev_log_index)
-                    .map_or(Term(0), |entry| entry.term),
-            };
-
-            let entries: Vec<Entry> = self
-                .log
-                .iter()
-                .filter(|entry| entry.index >= next)
-                .cloned()
-                .collect();
-
-            self.outbox.push(Message {
-                from: self.id,
-                to: peer,
-                term: self.current_term,
-                kind: MessageKind::AppendEntries {
-                    prev_log_index,
-                    prev_log_term,
-                    entries,
-                    leader_commit_index,
-                    heartbeat_number: self.heartbeat_number,
-                },
-            });
+            self.replicate_to(peer);
         }
 
         // mostly runs on a follower's reply, but a leader that is alone never gets one, so check here too
         self.update_commit_index();
         self.confirm_reads();
+    }
+
+    // creates one append entries message for this peer with everything from its next index
+    fn replicate_to(&mut self, peer: NodeId) {
+        let leader_commit_index = self.commit_index;
+        let next = self.next_index[&peer];
+
+        // the entries this peer needs are deleted already, so send it the snapshot instead
+        if let Some(snapshot) = &self.snapshot
+            && next <= snapshot.last_index
+        {
+            self.outbox.push(Message {
+                from: self.id,
+                to: peer,
+                term: self.current_term,
+                kind: MessageKind::InstallSnapshot {
+                    snapshot: snapshot.clone(),
+                    heartbeat_number: self.heartbeat_number,
+                },
+            });
+            return;
+        }
+
+        let prev_log_index = LogIndex(next.0 - 1);
+
+        // the previous entry may be deleted already, then the snapshot still has its term
+        let prev_log_term = match &self.snapshot {
+            Some(snapshot) if snapshot.last_index == prev_log_index => snapshot.last_term,
+            _ => self
+                .log
+                .iter()
+                .find(|entry| entry.index == prev_log_index)
+                .map_or(Term(0), |entry| entry.term),
+        };
+
+        let entries: Vec<Entry> = self
+            .log
+            .iter()
+            .filter(|entry| entry.index >= next)
+            .cloned()
+            .collect();
+
+        self.outbox.push(Message {
+            from: self.id,
+            to: peer,
+            term: self.current_term,
+            kind: MessageKind::AppendEntries {
+                prev_log_index,
+                prev_log_term,
+                entries,
+                leader_commit_index,
+                heartbeat_number: self.heartbeat_number,
+            },
+        });
     }
 
     pub(super) fn handle_append_entries(
@@ -112,7 +116,7 @@ impl RaftNode {
                 term: self.current_term,
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
-                    last_matching_index: LogIndex(0),
+                    last_matching_index: self.last_log_index(),
                     heartbeat_number,
                 },
             });
@@ -145,7 +149,7 @@ impl RaftNode {
                 term: self.current_term,
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
-                    last_matching_index: LogIndex(0),
+                    last_matching_index: self.last_log_index(),
                     heartbeat_number,
                 },
             });
@@ -242,9 +246,15 @@ impl RaftNode {
         }
 
         // follower rejected the previous entry, so retry one index earlier, never at or below what already matches
-        let retry = LogIndex(next.0.saturating_sub(1)).max(LogIndex(known_matching.0 + 1));
+        // if its log is shorter than that, go right to its end
+        let retry = LogIndex(next.0.saturating_sub(1))
+            .min(LogIndex(last_matching_index.0 + 1))
+            .max(LogIndex(known_matching.0 + 1));
         self.next_index.insert(from, retry);
-        self.replicate_to_followers();
+
+        // only this follower needs a new message, the others didn't reject anything
+        self.heartbeat_number += 1;
+        self.replicate_to(from);
     }
 
     // leader runs it after a peer's matching index moved, commits the highest index a majority has

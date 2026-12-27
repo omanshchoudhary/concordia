@@ -29,7 +29,7 @@ pub enum MessageKind {
     },
     AppendEntriesResponse {
         accepted: bool,
-        last_matching_index: LogIndex, // on accept, how far my log matches the leader's, ignored on reject
+        last_matching_index: LogIndex, // on accept, how far my log matches the leader's, on reject my last index
         heartbeat_number: u64,         // same number as in the message this replies to
     },
     InstallSnapshot {

@@ -943,7 +943,7 @@ fn snapshot_removes_wrong_entries_after_it() {
     // and an old leader is declined
     node.react_on(install_snapshot(2, 9, 2));
     let ready = node.ready();
-    assert_eq!(ready.messages[0].kind, reply(false, 0));
+    assert_eq!(ready.messages[0].kind, reply(false, 5));
     assert_eq!(ready.snapshot, None);
 }
 

@@ -81,7 +81,7 @@ impl RaftNode {
                 term: self.current_term,
                 kind: MessageKind::AppendEntriesResponse {
                     accepted: false,
-                    last_matching_index: LogIndex(0),
+                    last_matching_index: self.last_log_index(),
                     heartbeat_number,
                 },
             });
