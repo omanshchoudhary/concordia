@@ -224,7 +224,9 @@ impl RaftNode {
             || (last_log_term == self.last_log_term() && last_log_index >= self.last_log_index());
 
         // heard a heartbeat within the silence limit, so i believe the leader is alive
-        let leader_alive = self.election_elapsed < self.leader_silence_limit;
+        // if i am asking for votes myself, my timer only says when i started asking
+        let leader_alive = self.election_elapsed < self.leader_silence_limit
+            && !matches!(self.role, Role::PreCandidate | Role::Candidate);
 
         let grant = log_ok && !leader_alive;
 
