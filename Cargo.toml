@@ -3,5 +3,10 @@ name = "concordia"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+description = "Deterministic Raft consensus for Rust: no I/O in the core, tested by simulation."
+repository = "https://github.com/omanshchoudhary/concordia"
+readme = "README.md"
+keywords = ["raft", "consensus", "distributed", "replication", "deterministic"]
+categories = ["algorithms", "data-structures"]
 
 [dependencies]
