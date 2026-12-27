@@ -88,7 +88,7 @@ impl RaftNode {
         };
 
         // iterate on reverse on self.log
-        // first config got is the latest ones so no need to do serachfor others
+        // first config got is the latest one so no need to search for others
         for entry in self.log.iter().rev() {
             match &entry.payload {
                 EntryPayload::Config(config) => {
