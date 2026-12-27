@@ -1,9 +1,20 @@
 mod app;
+mod chaos;
+mod checks;
+mod clients;
 mod cluster;
+mod disk_faults;
+mod found_bugs;
+mod history;
+mod history_tests;
+mod kv;
 mod membership;
+mod random;
 mod read;
 mod session;
+mod stats;
 mod storage;
+mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
 
