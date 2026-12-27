@@ -30,7 +30,7 @@ pub struct RaftNode {
     // voters and learners i am using right now, includes me
     config: ClusterConfig,
 
-    // list i was started with, used when there is no list in my log
+    // config list i was started with, used when there is no config list in my log or snapshot
     starting_config: ClusterConfig,
 
     // peers that granted this node's vote in the current election
@@ -167,6 +167,9 @@ impl RaftNode {
             node.persistent_snapshot_index = snapshot.last_index;
             node.snapshot = Some(snapshot);
         }
+
+        // nodes may have been added or removed before the crash, so use the config list from my log or snapshot
+        node.update_members();
 
         // the log came from disk, so all of it is already persistent
         node.persistent_index = node.last_log_index();

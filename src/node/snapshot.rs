@@ -1,6 +1,6 @@
 use crate::message::{Message, MessageKind};
 use crate::node::{RaftNode, Role};
-use crate::types::{LogIndex, NodeId, Snapshot, Term};
+use crate::types::{EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
 impl RaftNode {
     // the app gives its data up to index, the node keeps it and deletes the log entries it covers
@@ -15,9 +15,24 @@ impl RaftNode {
             return;
         };
 
+        // last config list till index, not self.config because that one can be newer than this snapshot
+        // if nothing changed in this part of the log, the old snapshot's config list or the starting one is still right
+        let config = self
+            .log
+            .iter()
+            .rev()
+            .filter(|entry| entry.index <= index)
+            .find_map(|entry| match &entry.payload {
+                EntryPayload::Config(config) => Some(config.clone()),
+                _ => None,
+            })
+            .or_else(|| self.snapshot.as_ref().map(|old| old.config.clone()))
+            .unwrap_or_else(|| self.starting_config.clone());
+
         self.snapshot = Some(Snapshot {
             last_index: index,
             last_term: entry.term,
+            config,
             data,
         });
 
@@ -67,6 +82,9 @@ impl RaftNode {
             self.snapshot = Some(snapshot);
             self.commit_index = last_index;
             self.last_applied = last_index;
+
+            // the snapshot brought its own config list, and my log may have changed too
+            self.update_members();
         }
 
         // even if i skipped it, i have everything till there

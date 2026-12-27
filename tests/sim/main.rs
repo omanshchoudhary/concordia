@@ -2,11 +2,13 @@ mod app;
 mod cluster;
 mod storage;
 
+use std::collections::BTreeSet;
+
 use concordia::message::{Message, MessageKind};
 use concordia::node::{RaftNode, Role};
 use concordia::ready::HardState;
 use concordia::storage::Storage;
-use concordia::types::{Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
+use concordia::types::{ClusterConfig, Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
 use cluster::Cluster;
 use storage::MemStorage;
@@ -719,6 +721,13 @@ fn full_restart_with_only_snapshots_on_disk() {
     }
 }
 
+fn three_voters() -> ClusterConfig {
+    ClusterConfig {
+        voters: (0..3).map(NodeId).collect(),
+        learners: BTreeSet::new(),
+    }
+}
+
 #[test]
 fn crash_before_deleting_old_entries_does_not_apply_twice() {
     let entries: Vec<Entry> = (1..=6)
@@ -745,6 +754,7 @@ fn crash_before_deleting_old_entries_does_not_apply_twice() {
         Some(Snapshot {
             last_index: LogIndex(4),
             last_term: Term(1),
+            config: three_voters(),
             data: b"data".to_vec(),
         }),
     );
@@ -872,6 +882,7 @@ fn install_snapshot(term: u64, last_index: u64, last_term: u64) -> Message {
             snapshot: Snapshot {
                 last_index: LogIndex(last_index),
                 last_term: Term(last_term),
+                config: three_voters(),
                 data: b"data".to_vec(),
             },
         },

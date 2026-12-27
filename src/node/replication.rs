@@ -136,7 +136,7 @@ impl RaftNode {
         // last index the leader's message covers, my log matches it up to there
         let last_matching_index = LogIndex(prev_log_index.0 + entries.len() as u64);
 
-        // a heartbeat has no entries, so it can't change the list of nodes
+        // a heartbeat has no entries, so it can't change the config list
         let log_may_change = !entries.is_empty();
 
         // go through the leader's entries one by one and compare with what i hold at the same index

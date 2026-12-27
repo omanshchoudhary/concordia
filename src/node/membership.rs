@@ -45,7 +45,7 @@ impl RaftNode {
         self.change_members(config)
     }
 
-    // leader puts the new list in its log and sends it, only one change at a time
+    // leader puts the new config list in its log and sends it, only one change at a time
     fn change_members(&mut self, config: ClusterConfig) -> bool {
         if self.role != Role::Leader {
             return false;
@@ -80,7 +80,7 @@ impl RaftNode {
             payload: EntryPayload::Config(config),
         });
 
-        // start using the new list myself, then send it to followers
+        // start using the new config list myself, then send it to followers
         self.update_members();
         self.replicate_to_followers();
 
@@ -89,8 +89,12 @@ impl RaftNode {
 
     // use the newest config list in my log, committed or not
     pub(super) fn update_members(&mut self) {
-        // use the first list by default, the loop replaces it if my log has a newer one
-        self.config = self.starting_config.clone();
+        // by default use the snapshot's config list, or the starting one if there is no snapshot
+        // the loop replaces it if my log has a newer one
+        self.config = match &self.snapshot {
+            Some(snapshot) => snapshot.config.clone(),
+            None => self.starting_config.clone(),
+        };
 
         // iterate on reverse on self.log
         // first config got is the latest ones so no need to do serachfor others
@@ -104,7 +108,7 @@ impl RaftNode {
             }
         }
 
-        // everyone in the list except me
+        // everyone in the config list except me
         self.peers = self
             .config
             .voters

@@ -38,6 +38,9 @@ pub struct Snapshot {
     // term of that same last entry
     pub last_term: Term,
 
+    // last config list (voters and learners) till last_index, its log entry gets deleted so it is kept here
+    pub config: ClusterConfig,
+
     // just raw bytes of data
     pub data: Vec<u8>,
 }
