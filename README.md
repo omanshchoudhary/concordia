@@ -140,6 +140,7 @@ cluster.
 A deterministic simulator runs a whole cluster in one process, with random:
 
 - crashes, also in the middle of a save, and restarts from what was on disk
+- nodes that never come back
 - lost, late, reordered and duplicated messages, and network partitions
 - snapshots and membership changes
 
@@ -154,7 +155,11 @@ SEEDS=20000 cargo test --release --test sim random_faults
 SEED=171 cargo test --test sim random_faults -- --nocapture
 ```
 
-Not covered: a disk that loses or damages data after it said the data is saved.
+## Known limits
+
+- A leader that can still send but no longer hears anyone stays leader, and the
+  cluster stops until the network is repaired. No data is lost.
+- A disk that loses or damages data after it said the data is saved is not handled.
 
 ## References
 
