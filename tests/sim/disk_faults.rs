@@ -1,7 +1,10 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use concordia::message::{Message, MessageKind};
-use concordia::types::{EntryPayload, NodeId};
+use concordia::node::RaftNode;
+use concordia::ready::HardState;
+use concordia::types::{ClusterConfig, Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
 use crate::cluster::Cluster;
 use crate::storage::Piece;
@@ -351,6 +354,51 @@ fn old_entries_beside_the_snapshot_do_not_block_the_node() {
         let survivors = [Piece::HardState, Piece::Snapshot];
         crash_while_saving(scenario, &survivors, false, false).unwrap();
     }
+}
+
+#[test]
+fn entries_after_a_wrong_one_are_dropped_at_the_restart() {
+    let voters = BTreeSet::from([0, 1, 2].map(NodeId));
+    let config = ClusterConfig {
+        voters,
+        learners: BTreeSet::new(),
+    };
+    let entries_left = |snapshot_term| {
+        let log = (1..=8).map(|index| Entry {
+            term: Term(1),
+            index: LogIndex(index),
+            payload: EntryPayload::NoOp,
+        });
+        let snapshot = Snapshot {
+            last_index: LogIndex(5),
+            last_term: Term(snapshot_term),
+            config: config.clone(),
+            last_applied_number: BTreeMap::new(),
+            data: Vec::new(),
+        };
+        let hard_state = HardState {
+            current_term: Term(2),
+            voted_for: None,
+            commit_index: LogIndex(2),
+        };
+        let node = RaftNode::restart(
+            NodeId(0),
+            config.clone(),
+            10,
+            2,
+            10,
+            hard_state,
+            log.collect(),
+            Some(snapshot),
+        );
+        node.log().len()
+    };
+
+    // entry 5 is the same in the snapshot, so 6 to 8 may be right
+    assert_eq!(entries_left(1), 3);
+
+    // entry 5 is a different one, so 6 to 8 are wrong too
+    assert_eq!(entries_left(2), 0);
 }
 
 #[test]

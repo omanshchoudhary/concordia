@@ -1018,3 +1018,23 @@ fn snapshot_counts_as_hearing_from_the_leader() {
     node.react_on(install_snapshot(1, 4, 1));
     assert_eq!(node.role(), Role::Follower);
 }
+
+#[test]
+fn node_that_misses_the_heartbeats_does_not_replace_the_leader() {
+    let mut cluster = Cluster::new(3);
+    cluster.run(30);
+    let before = cluster.leaders();
+    let (leader, _) = before[0];
+    let deaf = NodeId((leader.0 + 1) % 3);
+
+    // it can still send, so it asks for pre-votes again and again
+    for _ in 0..200 {
+        cluster.tick_all();
+        cluster.collect();
+        cluster
+            .in_flight_messages
+            .retain(|message| (message.from, message.to) != (leader, deaf));
+        cluster.deliver_all();
+    }
+    assert_eq!(cluster.leaders(), before);
+}

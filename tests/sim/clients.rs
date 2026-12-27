@@ -5,7 +5,7 @@ use crate::random::Random;
 // every client that gave up may have left a write behind, with too many of them the history can't be checked
 const MAX_CLIENT_ID: u64 = 20;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Request {
     Command {
         client_id: u64,

@@ -7,7 +7,7 @@ use concordia::storage::Storage;
 use concordia::types::{ClusterConfig, Entry, LogIndex, NodeId, Term};
 
 use crate::app;
-use crate::checks::{Checks, config_of};
+use crate::checks::{Checks, config_of, newest_config};
 use crate::clients::{Clients, Request};
 use crate::history;
 use crate::kv::{Answer, KvStore};
@@ -17,6 +17,7 @@ use crate::storage::{MemStorage, Piece};
 
 const MAX_SERVERS: usize = 10;
 const MAX_RECOVERY_TICKS: u64 = 3000;
+const LATEST_COMMAND: u64 = 80;
 
 // far more than a working cluster ever has, without a limit a storm fills the memory
 const MAX_IN_FLIGHT: usize = 20_000;
@@ -60,7 +61,7 @@ pub struct Server {
 // chances per thousand, all zero means a perfect network without crashes
 #[derive(Debug, Default)]
 struct Rates {
-    // for every message, the ones from and to clients can only get lost
+    // for every message, the ones from clients can only get lost or copied, their answers only lost
     lose: u64,
     copy: u64,
     delay: u64,
@@ -127,6 +128,12 @@ pub struct World {
     // (from, to) pairs that can't talk
     cuts: BTreeSet<(NodeId, NodeId)>,
 
+    // second copies of client commands, key as in in_flight
+    late_commands: BTreeMap<(u64, u64), Request>,
+
+    // crashed and never coming back
+    dead: BTreeSet<NodeId>,
+
     // newest committed config list
     members: ClusterConfig,
 
@@ -158,6 +165,8 @@ impl World {
             checks: Checks::new(members.clone()),
             in_flight: BTreeMap::new(),
             cuts: BTreeSet::new(),
+            late_commands: BTreeMap::new(),
+            dead: BTreeSet::new(),
             members: members.clone(),
             free_election_timeouts: (leader_silence_limit + 1..=leader_silence_limit + 20)
                 .collect(),
@@ -222,6 +231,12 @@ impl World {
         }
         self.clients.finish();
 
+        // after this tick every node has saved all it knows
+        self.play_one_tick();
+        if self.random.happens(300) {
+            self.crash_some_for_good();
+        }
+
         while !self.has_recovered() {
             assert!(
                 self.stats.recovery_ticks < MAX_RECOVERY_TICKS,
@@ -233,12 +248,52 @@ impl World {
         }
     }
 
+    // the others have to go on without them, so somebody must still be able to win
+    fn crash_some_for_good(&mut self) {
+        for _ in 0..2 {
+            let Some(id) = self.random.pick(&self.servers_that_are(Power::Up)) else {
+                return;
+            };
+            self.dead.insert(id);
+            if self.somebody_can_win() {
+                self.crash(id);
+                self.stats.crashes_for_good += 1;
+            } else {
+                self.dead.remove(&id);
+            }
+        }
+        let dead = &self.dead;
+        self.in_flight
+            .retain(|_, message| !dead.contains(&message.from));
+    }
+
+    // a node wins if a majority of the voters it knows has no newer log than its own
+    fn somebody_can_win(&self) -> bool {
+        let alive: Vec<&Server> = self
+            .servers
+            .iter()
+            .filter(|server| server.power == Power::Up && !self.dead.contains(&server.node.id()))
+            .collect();
+        let log_end = |server: &Server| (server.node.last_log_term(), server.node.last_log_index());
+
+        alive.iter().any(|server| {
+            let voters = &newest_config(server).voters;
+            let votes = alive
+                .iter()
+                .filter(|voter| voters.contains(&voter.node.id()))
+                .filter(|voter| log_end(voter) <= log_end(server))
+                .count();
+            voters.contains(&server.node.id()) && votes > voters.len() / 2
+        })
+    }
+
     fn has_recovered(&self) -> bool {
         let members_have_everything = self
             .members
             .voters
             .iter()
             .chain(&self.members.learners)
+            .filter(|id| !self.dead.contains(id))
             .all(|id| self.server(*id).app.applied.len() == self.checks.applied.len());
         let removed_are_gone = self
             .servers
@@ -534,9 +589,22 @@ impl World {
     }
 
     fn client_requests(&mut self) {
-        let requests = self.clients.requests(self.stats.ticks, &mut self.random);
+        let mut requests = self.clients.requests(self.stats.ticks, &mut self.random);
+        while let Some(next) = self.late_commands.first_entry()
+            && next.key().0 <= self.stats.ticks
+        {
+            requests.push(next.remove());
+            self.stats.late_commands += 1;
+        }
 
         for request in requests {
+            // the copy may come when the client is already at a higher number
+            if matches!(request, Request::Command { .. }) && self.random.happens(self.rates.copy) {
+                let arrives = self.stats.ticks + self.random.between(1, LATEST_COMMAND);
+                self.late_commands
+                    .insert((arrives, self.random.number()), request.clone());
+            }
+
             // mostly a node that thinks it leads, also one that is cut off, sometimes just any node
             let mut targets = self.leaders();
             if targets.is_empty() || self.random.happens(self.rates.ask_any_node) {

@@ -63,6 +63,18 @@ fn repeated_command_is_applied_once() {
 }
 
 #[test]
+fn late_copy_of_an_older_command_is_applied_once() {
+    let mut cluster = three_nodes();
+    send(&mut cluster, 5, 1);
+    cluster.run(10);
+    send(&mut cluster, 5, 2);
+    cluster.run(10);
+    send(&mut cluster, 5, 1);
+    cluster.run(10);
+    assert_all_applied(&cluster, &[(5, 1), (5, 2)]);
+}
+
+#[test]
 fn retry_on_a_new_leader_is_applied_once() {
     let mut cluster = three_nodes();
     let (old_leader, _) = cluster.leaders()[0];

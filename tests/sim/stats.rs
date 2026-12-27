@@ -10,6 +10,7 @@ pub struct Stats {
     pub crashes_with_unsaved_data: u64,
     pub crashes_while_saving: u64,
     pub crashes_of_all_nodes: u64,
+    pub crashes_for_good: u64,
     pub network_cuts: u64,
     pub elections_started: u64,
     pub leader_changes: u64,
@@ -19,6 +20,7 @@ pub struct Stats {
     pub snapshots_installed: u64,
     pub config_changes: u64,
     pub leaders_removed: u64,
+    pub late_commands: u64,
     pub repeats_skipped: u64,
     pub reads_answered: u64,
     pub operations: u64,
@@ -27,7 +29,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn rows(&self) -> [(&'static str, u64); 23] {
+    pub fn rows(&self) -> [(&'static str, u64); 25] {
         [
             ("ticks", self.ticks),
             ("messages sent", self.messages_sent),
@@ -38,6 +40,7 @@ impl Stats {
             ("crashes with unsaved data", self.crashes_with_unsaved_data),
             ("crashes while saving", self.crashes_while_saving),
             ("crashes of all nodes", self.crashes_of_all_nodes),
+            ("crashes for good", self.crashes_for_good),
             ("network cuts", self.network_cuts),
             ("elections started", self.elections_started),
             ("leader changes", self.leader_changes),
@@ -47,6 +50,7 @@ impl Stats {
             ("snapshots installed", self.snapshots_installed),
             ("config changes", self.config_changes),
             ("leaders removed", self.leaders_removed),
+            ("late commands", self.late_commands),
             ("repeats skipped", self.repeats_skipped),
             ("reads answered", self.reads_answered),
             ("operations", self.operations),

@@ -506,7 +506,7 @@ pub fn config_of(entry: &Entry) -> Option<&ClusterConfig> {
 }
 
 // a crash can leave entries on the disk that the snapshot covers, those are older than its config list
-fn newest_config(server: &Server) -> &ClusterConfig {
+pub fn newest_config(server: &Server) -> &ClusterConfig {
     let snapshot = server.disk.snapshot.as_ref();
     let snapshot_end = snapshot.map_or(LogIndex(0), |snapshot| snapshot.last_index);
     server
