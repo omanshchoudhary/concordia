@@ -26,10 +26,6 @@ impl MemStorage {
 
 impl Storage for MemStorage {
     fn save(&mut self, ready: &Ready) {
-        if let Some(hard_state) = &ready.hard_state {
-            self.hard_state = hard_state.clone();
-        }
-
         // save the snapshot first, only then delete the entries it covers
         if let Some(snapshot) = &ready.snapshot {
             self.snapshot = Some(snapshot.clone());
@@ -51,5 +47,10 @@ impl Storage for MemStorage {
         }
 
         self.log.extend(ready.entries.iter().cloned());
+
+        // last, its commit index counts on everything above
+        if let Some(hard_state) = &ready.hard_state {
+            self.hard_state = hard_state.clone();
+        }
     }
 }

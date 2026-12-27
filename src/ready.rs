@@ -10,6 +10,7 @@ pub struct HardState {
 
 #[derive(Debug)]
 pub struct Ready {
+    // save this last, its commit index counts on the snapshot and entries being on disk already
     pub hard_state: Option<HardState>,
 
     // entries that are in log but not persistent in disk
