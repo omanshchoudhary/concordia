@@ -215,6 +215,23 @@ impl RaftNode {
             node.last_applied = snapshot.last_index;
             node.last_applied_number = snapshot.last_applied_number.clone();
             node.persistent_snapshot_index = snapshot.last_index;
+
+            // the crash may have come before the entries it covers were deleted, so delete them now
+            let first_index = node.log.first().map(|entry| entry.index);
+            if first_index.is_some_and(|index| index <= snapshot.last_index) {
+                // same rule as handle_install_snapshot, a different entry there means the rest is wrong too
+                let entry_differs = node.log.iter().any(|entry| {
+                    entry.index == snapshot.last_index && entry.term != snapshot.last_term
+                });
+                if entry_differs {
+                    node.log.clear();
+                }
+                node.log.retain(|entry| entry.index > snapshot.last_index);
+
+                // give the snapshot out once more, so the disk deletes them too
+                node.persistent_snapshot_index = LogIndex(0);
+            }
+
             node.snapshot = Some(snapshot);
         }
 
