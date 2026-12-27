@@ -1,4 +1,3 @@
-use crate::message::Message;
 use crate::node::{RaftNode, Role};
 use crate::types::{Entry, LogIndex, NodeId, Term};
 
@@ -25,10 +24,6 @@ impl RaftNode {
         } else {
             Term(0)
         }
-    }
-
-    pub fn take_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.outbox) // returns all the messages of this node and empties its outbox
     }
 
     pub fn id(&self) -> NodeId {

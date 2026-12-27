@@ -1,4 +1,4 @@
-```
+```text
                                             _  _
   ___   ___   _ __    ___   ___   _ __   __| |(_)  __ _
  / __| / _ \ | '_ \  / __| / _ \ | '__| / _` || | / _` |
@@ -120,8 +120,8 @@ cluster.
 
 **Clients**
 
-- Send commands and reads to the leader. Another node ignores a command, and
-  `request_read` returns `false`.
+- Send commands and reads to the leader. `accept_client_command` and
+  `request_read` return `false` if the node refuses.
 - A client waits for the answer to one command before it sends the next, with a
   higher idempotency number. A retry uses the same number.
 - A repeated command is given out only once. If a client retries a command that is

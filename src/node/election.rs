@@ -4,7 +4,7 @@ use crate::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
 
 impl RaftNode {
     // node runs it when no heartbeat from leader for election_timeout ticks
-    pub fn start_election(&mut self) {
+    pub(super) fn start_election(&mut self) {
         self.election_elapsed = 0;
         self.role = Role::Candidate;
         self.current_term = Term(self.current_term.0 + 1);

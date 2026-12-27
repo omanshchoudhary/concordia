@@ -179,7 +179,6 @@ impl Cluster {
     // crash a node, whatever it had queued to send is lost with it
     pub fn kill(&mut self, id: NodeId) {
         self.down.insert(id);
-        self.nodes[id.0 as usize].take_messages();
     }
 
     // the node's app snapshots everything it has applied so far

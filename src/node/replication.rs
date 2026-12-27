@@ -9,9 +9,9 @@ impl RaftNode {
         client_id: u64,
         idempotency_number: u64,
         command: Vec<u8>,
-    ) {
+    ) -> bool {
         if self.role != Role::Leader {
-            return;
+            return false;
         }
 
         self.log.push(Entry {
@@ -25,6 +25,8 @@ impl RaftNode {
         });
 
         self.replicate_to_followers();
+
+        true
     }
 
     // leader runs it to send each follower what it is missing, with nothing new it works as the heartbeat
