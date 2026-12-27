@@ -136,6 +136,9 @@ impl RaftNode {
         // last index the leader's message covers, my log matches it up to there
         let last_matching_index = LogIndex(prev_log_index.0 + entries.len() as u64);
 
+        // a heartbeat has no entries, so it can't change the list of nodes
+        let log_may_change = !entries.is_empty();
+
         // go through the leader's entries one by one and compare with what i hold at the same index
         // same term: i already have it, leave it, a repeated or late message changes nothing
         // different term: a wrong entry from an old leader, cut it and everything after it, then take the leader's
@@ -162,6 +165,10 @@ impl RaftNode {
             }
 
             self.log.push(entry);
+        }
+
+        if log_may_change {
+            self.update_members();
         }
 
         // follow the leader's commit, but not past the last entry this message covered
@@ -215,10 +222,20 @@ impl RaftNode {
 
     // leader runs it after a peer's matching index moved, commits the highest index a majority has
     fn update_commit_index(&mut self) {
-        // every peer's matching index plus my own last index, highest first
-        let mut indexes: Vec<LogIndex> = self.last_matching_index.values().copied().collect();
-
-        indexes.push(self.last_log_index());
+        // every voter's matching index, for me it is my own last index, highest first
+        // learners also have a matching index but no vote, so they are not counted
+        let mut indexes: Vec<LogIndex> = self
+            .config
+            .voters
+            .iter()
+            .map(|id| {
+                if *id == self.id {
+                    self.last_log_index()
+                } else {
+                    self.last_matching_index[id]
+                }
+            })
+            .collect();
 
         indexes.sort();
         indexes.reverse();

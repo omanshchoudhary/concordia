@@ -99,8 +99,11 @@ impl RaftNode {
         term: Term,
         vote_granted: bool,
     ) {
-        // ignore if election already over, reply from an older election, or sender isn't in the cluster
-        if self.role != Role::Candidate || term < self.current_term || !self.peers.contains(&from) {
+        // ignore if election already over, reply from an older election, or sender isn't a voter
+        if self.role != Role::Candidate
+            || term < self.current_term
+            || !self.config.voters.contains(&from)
+        {
             return;
         }
 
@@ -145,7 +148,8 @@ impl RaftNode {
     }
 
     pub(super) fn quorum_size(&self) -> usize {
-        (self.peers.len() + 1) / 2 + 1
+        // why not peers? because it contains learners also, which have no vote
+        self.config.voters.len() / 2 + 1
     }
 
     // asks everyone "would you vote for me?" before a real election, changes no term or vote
@@ -228,8 +232,8 @@ impl RaftNode {
         _term: Term,
         vote_granted: bool,
     ) {
-        // ignore if pre-vote already over or sender isn't in the cluster, voter's term can be lower so it is not checked
-        if self.role != Role::PreCandidate || !self.peers.contains(&from) {
+        // ignore if pre-vote already over or sender isn't a voter, voter's term can be lower so it is not checked
+        if self.role != Role::PreCandidate || !self.config.voters.contains(&from) {
             return;
         }
 

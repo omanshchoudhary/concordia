@@ -1,5 +1,6 @@
 mod accessors;
 mod election;
+mod membership;
 mod replication;
 mod snapshot;
 
@@ -7,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::{Message, MessageKind};
 use crate::ready::{HardState, Ready};
-use crate::types::{Entry, LogIndex, NodeId, Snapshot, Term};
+use crate::types::{ClusterConfig, Entry, LogIndex, NodeId, Snapshot, Term};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -25,6 +26,12 @@ pub struct RaftNode {
 
     // other nodes in the cluster
     peers: Vec<NodeId>,
+
+    // voters and learners i am using right now, includes me
+    config: ClusterConfig,
+
+    // list i was started with, used when there is no list in my log
+    starting_config: ClusterConfig,
 
     // peers that granted this node's vote in the current election
     votes_received: BTreeSet<NodeId>,
@@ -92,10 +99,17 @@ impl RaftNode {
         heartbeat_timeout: u64,
         leader_silence_limit: u64,
     ) -> Self {
+        let config = ClusterConfig {
+            voters: peers.iter().copied().chain([id]).collect(),
+            learners: BTreeSet::new(),
+        };
+
         Self {
             id,
             role: Role::Follower,
             peers,
+            starting_config: config.clone(),
+            config,
             votes_received: BTreeSet::new(),
             pre_votes_received: BTreeSet::new(),
             next_index: BTreeMap::new(),
@@ -173,7 +187,10 @@ impl RaftNode {
 
         self.election_elapsed += 1;
         // on timeout ask for pre-votes first, start_election is called automatically once a majority says yes
-        if self.election_elapsed >= self.election_timeout {
+        // a learner has no vote, so it never tries to become a leader
+        if self.election_elapsed >= self.election_timeout
+            && !self.config.learners.contains(&self.id)
+        {
             self.start_pre_vote();
         }
     }
