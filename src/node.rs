@@ -280,12 +280,15 @@ impl RaftNode {
     }
 
     pub fn react_on(&mut self, message: Message) {
+        // a pre-vote request only proposes its term, the sender itself is still in the one before it
+        let sender_term = match message.kind {
+            MessageKind::PreVoteRequest { .. } => Term(message.term.0.saturating_sub(1)),
+            _ => message.term,
+        };
+
         // a newer term makes me a follower in that term first
-        // but a pre-vote request is skipped, its term is only a proposal
-        if message.term > self.current_term
-            && !matches!(message.kind, MessageKind::PreVoteRequest { .. })
-        {
-            self.step_down_with_term_update(message.term);
+        if sender_term > self.current_term {
+            self.step_down_with_term_update(sender_term);
         }
 
         match message.kind {

@@ -144,6 +144,27 @@ fn catching_up_needs_few_messages() {
 }
 
 #[test]
+fn old_leader_does_not_block_the_node_it_wanted_to_remove() {
+    let mut cluster = Cluster::new(3);
+    cluster.run(30);
+    assert_eq!(cluster.leaders(), [(A, Term(1))]);
+
+    // nobody else gets the removal, but A sends nothing to C from now on
+    cluster.isolate(A);
+    assert!(cluster.nodes[0].remove_node(C));
+    cluster.run(60);
+    assert!(cluster.leaders().contains(&(B, Term(2))));
+
+    // A and C are 2 of 3, and the network is fine
+    cluster.kill(B);
+    cluster.reconnect(A);
+    cluster.run(1000);
+    let leaders = cluster.leaders();
+    assert_eq!(leaders.len(), 1, "{}", cluster.snapshot());
+    assert!(leaders[0].1 > Term(2), "{}", cluster.snapshot());
+}
+
+#[test]
 fn crash_in_a_save_does_not_give_two_leaders_in_one_term() {
     let mut cluster = Cluster::new(3);
     let c_is_cut_off = |message: &Message| message.from != C && message.to != C;
