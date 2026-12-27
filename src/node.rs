@@ -87,6 +87,7 @@ pub struct RaftNode {
     election_elapsed: u64,
 
     // max ticks to wait without a leader heartbeat before becoming a candidate
+    // different for every node, two nodes with the same one can split the votes forever
     election_timeout: u64,
 
     // ticks without a heartbeat after which this node agrees the leader is gone, same for every node
