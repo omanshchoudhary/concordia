@@ -226,12 +226,13 @@ impl RaftNode {
         };
         let known_matching = self.last_matching_index[&from];
 
-        // even a reject means this peer still sees me as its leader, a late reply must not move it backwards
-        let replied = self.last_replied_heartbeat.entry(from).or_insert(0);
-        *replied = (*replied).max(heartbeat_number);
-        self.confirm_reads();
-
         if accepted {
+            // only accepted ones count, a reject can be for a heartbeat from an older term of mine
+            // a late reply must not move it backwards
+            let replied = self.last_replied_heartbeat.entry(from).or_insert(0);
+            *replied = (*replied).max(heartbeat_number);
+            self.confirm_reads();
+
             // a late reply must not move the match backwards
             let matching = known_matching.max(last_matching_index);
             self.last_matching_index.insert(from, matching);
