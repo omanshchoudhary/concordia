@@ -101,6 +101,8 @@ cluster.
 
 - Give every node a different election timeout. Two nodes with the same one can
   split the votes forever.
+- Use the same `leader_silence_limit` on every node, longer than
+  `heartbeat_timeout`.
 
 **Saving**
 
@@ -111,6 +113,11 @@ cluster.
 - After saving a snapshot, delete the entries it covers. If your entry at its last
   index has a different term, delete the whole log.
 - Before adding new entries, delete your own from the index of the first new one on.
+
+**Restarting**
+
+- Give `restart` the config list the node was first started with, or an empty one
+  if it came with `join`. With a wrong one, a node can make itself leader.
 
 **Applying**
 
