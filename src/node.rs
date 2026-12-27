@@ -136,10 +136,34 @@ impl RaftNode {
         }
     }
 
+    // builds a new node for a cluster that is already running, the leader adds it with add_learner
+    // its config list is empty, so it only waits till the leader's log tells it who is in the cluster
+    pub fn join(
+        id: NodeId,
+        election_timeout: u64,
+        heartbeat_timeout: u64,
+        leader_silence_limit: u64,
+    ) -> Self {
+        let mut node = Self::new(
+            id,
+            Vec::new(),
+            election_timeout,
+            heartbeat_timeout,
+            leader_silence_limit,
+        );
+
+        // new always adds the node itself as a voter, but this one is not a voter yet
+        node.config.voters.clear();
+        node.starting_config.voters.clear();
+
+        node
+    }
+
     // builds a node that crashed, from what its disk still has
+    // starting_config is what it was started with the first time, empty if it came with join
     pub fn restart(
         id: NodeId,
-        peers: Vec<NodeId>,
+        starting_config: ClusterConfig,
         election_timeout: u64,
         heartbeat_timeout: u64,
         leader_silence_limit: u64,
@@ -149,11 +173,12 @@ impl RaftNode {
     ) -> Self {
         let mut node = Self::new(
             id,
-            peers,
+            Vec::new(),
             election_timeout,
             heartbeat_timeout,
             leader_silence_limit,
         );
+        node.starting_config = starting_config;
 
         // last state of this node that was saved on disk
         node.current_term = hard_state.current_term;

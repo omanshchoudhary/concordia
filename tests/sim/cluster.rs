@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use concordia::message::Message;
 use concordia::node::{RaftNode, Role};
 use concordia::storage::Storage;
-use concordia::types::{Entry, LogIndex, NodeId, Term};
+use concordia::types::{ClusterConfig, Entry, LogIndex, NodeId, Term};
 
 use crate::app;
 use crate::storage::MemStorage;
@@ -22,6 +22,9 @@ pub struct Cluster {
 
     // one disk per node, same order as nodes
     pub storages: Vec<MemStorage>,
+
+    // config list each node was started with, same order as nodes
+    starting_configs: Vec<ClusterConfig>,
 
     // what each node applied to its pretend state machine, same order as nodes
     pub applied: Vec<Vec<Entry>>,
@@ -55,9 +58,16 @@ impl Cluster {
                 LEADER_SILENCE_LIMIT,
             ));
         }
+
+        let starting_config = ClusterConfig {
+            voters: ids.into_iter().collect(),
+            learners: BTreeSet::new(),
+        };
+
         Self {
             nodes,
             storages: (0..n).map(|_| MemStorage::new()).collect(),
+            starting_configs: vec![starting_config; n as usize],
             applied: (0..n).map(|_| Vec::new()).collect(),
             in_flight_messages: Vec::new(),
             down: BTreeSet::new(),
@@ -150,16 +160,9 @@ impl Cluster {
         assert!(self.down.remove(&id), "node {} is not down", id.0);
 
         let i = id.0 as usize;
-        let peers: Vec<NodeId> = self
-            .nodes
-            .iter()
-            .map(|n| n.id())
-            .filter(|peer| *peer != id)
-            .collect();
-
         self.nodes[i] = RaftNode::restart(
             id,
-            peers,
+            self.starting_configs[i].clone(),
             election_timeout(id),
             HEARTBEAT_TIMEOUT,
             LEADER_SILENCE_LIMIT,

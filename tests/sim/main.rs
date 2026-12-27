@@ -458,7 +458,7 @@ fn restarted_node_does_not_vote_twice() {
     // crash, only the disk is left
     let mut node = RaftNode::restart(
         NodeId(0),
-        vec![NodeId(1), NodeId(2)],
+        three_voters(),
         13,
         2,
         10,
@@ -622,7 +622,7 @@ fn snapshot_is_saved_once_and_loaded_on_restart() {
 
     let mut node = RaftNode::restart(
         NodeId(0),
-        vec![NodeId(1), NodeId(2)],
+        three_voters(),
         13,
         2,
         10,
@@ -741,7 +741,7 @@ fn crash_before_deleting_old_entries_does_not_apply_twice() {
     // the snapshot till 4 was saved, but the disk still has 1 to 6
     let mut node = RaftNode::restart(
         NodeId(0),
-        vec![NodeId(1), NodeId(2)],
+        three_voters(),
         13,
         2,
         10,
