@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Term(pub u64);
@@ -17,7 +17,12 @@ pub struct ClusterConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryPayload {
-    Normal(Vec<u8>),
+    // a client that gets no answer sends the same command again with the same idempotency number
+    Normal {
+        client_id: u64,
+        idempotency_number: u64,
+        command: Vec<u8>,
+    },
     NoOp,
     Config(ClusterConfig),
 }
@@ -40,6 +45,9 @@ pub struct Snapshot {
 
     // last config list (voters and learners) till last_index, its log entry gets deleted so it is kept here
     pub config: ClusterConfig,
+
+    // last idempotency number applied for each client till last_index, kept for the same reason
+    pub last_applied_number: BTreeMap<u64, u64>,
 
     // just raw bytes of data
     pub data: Vec<u8>,

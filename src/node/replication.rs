@@ -4,7 +4,12 @@ use crate::types::{Entry, EntryPayload, LogIndex, NodeId, Term};
 
 impl RaftNode {
     // only the leader takes commands, it adds one to the end of its own log
-    pub fn accept_client_command(&mut self, command: Vec<u8>) {
+    pub fn accept_client_command(
+        &mut self,
+        client_id: u64,
+        idempotency_number: u64,
+        command: Vec<u8>,
+    ) {
         if self.role != Role::Leader {
             return;
         }
@@ -12,7 +17,11 @@ impl RaftNode {
         self.log.push(Entry {
             term: self.current_term,
             index: LogIndex(self.last_log_index().0 + 1),
-            payload: EntryPayload::Normal(command),
+            payload: EntryPayload::Normal {
+                client_id,
+                idempotency_number,
+                command,
+            },
         });
 
         self.replicate_to_followers();

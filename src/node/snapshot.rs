@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::message::{Message, MessageKind};
 use crate::node::{RaftNode, Role};
 use crate::types::{EntryPayload, LogIndex, NodeId, Snapshot, Term};
@@ -29,10 +31,30 @@ impl RaftNode {
             .or_else(|| self.snapshot.as_ref().map(|old| old.config.clone()))
             .unwrap_or_else(|| self.starting_config.clone());
 
+        // same here, self.last_applied_number can be newer than this snapshot
+        // so start from the old snapshot's and add only the commands till index
+        let mut last_applied_number = self
+            .snapshot
+            .as_ref()
+            .map_or(BTreeMap::new(), |old| old.last_applied_number.clone());
+
+        for entry in self.log.iter().filter(|entry| entry.index <= index) {
+            if let EntryPayload::Normal {
+                client_id,
+                idempotency_number,
+                ..
+            } = &entry.payload
+            {
+                let last = last_applied_number.entry(*client_id).or_insert(0);
+                *last = (*last).max(*idempotency_number);
+            }
+        }
+
         self.snapshot = Some(Snapshot {
             last_index: index,
             last_term: entry.term,
             config,
+            last_applied_number,
             data,
         });
 
@@ -86,6 +108,7 @@ impl RaftNode {
                 self.persistent_index = last_index;
             }
 
+            self.last_applied_number = snapshot.last_applied_number.clone();
             self.snapshot = Some(snapshot);
             self.commit_index = last_index;
             self.last_applied = last_index;

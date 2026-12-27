@@ -14,8 +14,14 @@ pub fn to_bytes(applied: &[Entry]) -> Vec<u8> {
         bytes.extend(entry.index.0.to_le_bytes());
         match &entry.payload {
             EntryPayload::NoOp => bytes.push(NOOP),
-            EntryPayload::Normal(command) => {
+            EntryPayload::Normal {
+                client_id,
+                idempotency_number,
+                command,
+            } => {
                 bytes.push(COMMAND);
+                bytes.extend(client_id.to_le_bytes());
+                bytes.extend(idempotency_number.to_le_bytes());
                 bytes.extend((command.len() as u64).to_le_bytes());
                 bytes.extend(command);
             }
@@ -37,8 +43,14 @@ pub fn from_bytes(mut bytes: &[u8]) -> Vec<Entry> {
         let payload = match take(&mut bytes, 1)[0] {
             NOOP => EntryPayload::NoOp,
             COMMAND => {
+                let client_id = take_u64(&mut bytes);
+                let idempotency_number = take_u64(&mut bytes);
                 let len = take_u64(&mut bytes) as usize;
-                EntryPayload::Normal(take(&mut bytes, len).to_vec())
+                EntryPayload::Normal {
+                    client_id,
+                    idempotency_number,
+                    command: take(&mut bytes, len).to_vec(),
+                }
             }
             CONFIG => EntryPayload::Config(ClusterConfig {
                 voters: take_ids(&mut bytes),

@@ -74,6 +74,9 @@ pub struct RaftNode {
     // last committed entry that is applied to the state machine
     last_applied: LogIndex,
 
+    // last idempotency number applied for each client, a repeated command is not higher than this
+    last_applied_number: BTreeMap<u64, u64>,
+
     // log consisting of entries
     log: Vec<Entry>,
 
@@ -137,6 +140,7 @@ impl RaftNode {
             voted_for: None,
             commit_index: LogIndex(0),
             last_applied: LogIndex(0),
+            last_applied_number: BTreeMap::new(),
             log: Vec::new(),
             snapshot: None,
             election_elapsed: 0,
@@ -207,6 +211,7 @@ impl RaftNode {
         // the app already has everything till the snapshot, so apply only what comes after it
         if let Some(snapshot) = snapshot {
             node.last_applied = snapshot.last_index;
+            node.last_applied_number = snapshot.last_applied_number.clone();
             node.persistent_snapshot_index = snapshot.last_index;
             node.snapshot = Some(snapshot);
         }
@@ -344,13 +349,31 @@ impl RaftNode {
         };
 
         // these are recent committed entries going to be applied in state machine
-        let committed: Vec<Entry> = self
+        let mut committed: Vec<Entry> = self
             .log
             .iter()
             .filter(|entry| entry.index > self.last_applied && entry.index <= self.commit_index)
             .cloned()
             .collect();
         self.last_applied = self.commit_index;
+
+        // a client's repeated command can be in the log twice, but the app must get it only once
+        committed.retain(|entry| match &entry.payload {
+            EntryPayload::Normal {
+                client_id,
+                idempotency_number,
+                ..
+            } => {
+                let last = self.last_applied_number.get(client_id);
+                if last.is_some_and(|last| idempotency_number <= last) {
+                    return false;
+                }
+                self.last_applied_number
+                    .insert(*client_id, *idempotency_number);
+                true
+            }
+            _ => true,
+        });
 
         Ready {
             hard_state,

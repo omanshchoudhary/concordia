@@ -1,7 +1,7 @@
 use concordia::message::{Message, MessageKind};
 use concordia::types::{LogIndex, NodeId};
 
-use crate::cluster::Cluster;
+use crate::cluster::{CLIENT, Cluster};
 
 fn cluster_with_leader(n: u64) -> (Cluster, NodeId) {
     let mut cluster = Cluster::new(n);
@@ -44,7 +44,7 @@ fn cut_off_leader_never_confirms_a_read() {
         .find(|id| *id != old_leader)
         .unwrap();
     let new = new_leader.0 as usize;
-    cluster.nodes[new].accept_client_command(b"x=2".to_vec());
+    cluster.nodes[new].accept_client_command(CLIENT, 1, b"x=2".to_vec());
     cluster.run(10);
 
     assert!(cluster.nodes[old].request_read(1));

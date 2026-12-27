@@ -27,9 +27,9 @@ fn add_voter(cluster: &mut Cluster, leader: NodeId) -> NodeId {
 }
 
 fn has_applied(cluster: &Cluster, id: NodeId, command: &[u8]) -> bool {
-    cluster.applied[id.0 as usize]
-        .iter()
-        .any(|entry| entry.payload == EntryPayload::Normal(command.to_vec()))
+    cluster.applied[id.0 as usize].iter().any(
+        |entry| matches!(&entry.payload, EntryPayload::Normal { command: c, .. } if c == command),
+    )
 }
 
 #[test]

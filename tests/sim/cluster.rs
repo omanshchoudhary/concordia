@@ -8,6 +8,9 @@ use concordia::types::{ClusterConfig, Entry, LogIndex, NodeId, Term};
 use crate::app;
 use crate::storage::MemStorage;
 
+// the only client in most tests
+pub const CLIENT: u64 = 1;
+
 const HEARTBEAT_TIMEOUT: u64 = 2;
 const LEADER_SILENCE_LIMIT: u64 = 10;
 
@@ -33,6 +36,9 @@ pub struct Cluster {
     pub safe_reads: Vec<Vec<u64>>,
 
     pub in_flight_messages: Vec<Message>,
+
+    // idempotency number of the last client command, every new one gets the next one
+    last_idempotency_number: u64,
 
     // nodes that are crashed, they don't tick and every message to them is lost
     down: BTreeSet<NodeId>,
@@ -74,6 +80,7 @@ impl Cluster {
             applied: (0..n).map(|_| Vec::new()).collect(),
             safe_reads: (0..n).map(|_| Vec::new()).collect(),
             in_flight_messages: Vec::new(),
+            last_idempotency_number: 0,
             down: BTreeSet::new(),
             isolated: BTreeSet::new(),
             leader_of_term: BTreeMap::new(),
@@ -218,7 +225,12 @@ impl Cluster {
             .first()
             .expect("no leader to take the command");
 
-        self.nodes[leader.0 as usize].accept_client_command(command);
+        self.last_idempotency_number += 1;
+        self.nodes[leader.0 as usize].accept_client_command(
+            CLIENT,
+            self.last_idempotency_number,
+            command,
+        );
     }
 
     pub fn node(&self, id: NodeId) -> &RaftNode {

@@ -2,9 +2,10 @@ mod app;
 mod cluster;
 mod membership;
 mod read;
+mod session;
 mod storage;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use concordia::message::{Message, MessageKind};
 use concordia::node::{RaftNode, Role};
@@ -12,8 +13,16 @@ use concordia::ready::HardState;
 use concordia::storage::Storage;
 use concordia::types::{ClusterConfig, Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
-use cluster::Cluster;
+use cluster::{CLIENT, Cluster};
 use storage::MemStorage;
+
+fn command(idempotency_number: u64, command: &[u8]) -> EntryPayload {
+    EntryPayload::Normal {
+        client_id: CLIENT,
+        idempotency_number,
+        command: command.to_vec(),
+    }
+}
 
 #[test]
 fn first_run() {
@@ -167,11 +176,7 @@ fn command_reaches_every_node() {
 
         assert_eq!(entry.term, term, "node {i}");
 
-        assert_eq!(
-            entry.payload,
-            EntryPayload::Normal(b"x=1".to_vec()),
-            "node {i}"
-        );
+        assert_eq!(entry.payload, command(1, b"x=1"), "node {i}");
     }
 }
 
@@ -212,9 +217,9 @@ fn lagging_node_catches_up_after_leader_change() {
     let disk = &cluster.storages[lagging.0 as usize].log;
     assert_eq!(disk.len(), 4, "{}", cluster.snapshot());
     assert_eq!(disk[1].index, LogIndex(2));
-    assert_eq!(disk[1].payload, EntryPayload::Normal(b"x=1".to_vec()));
+    assert_eq!(disk[1].payload, command(1, b"x=1"));
     assert_eq!(disk[2].index, LogIndex(3));
-    assert_eq!(disk[2].payload, EntryPayload::Normal(b"y=2".to_vec()));
+    assert_eq!(disk[2].payload, command(2, b"y=2"));
     assert_eq!(disk[3].payload, EntryPayload::NoOp);
 }
 
@@ -290,17 +295,9 @@ fn every_node_applies_the_same_entries() {
         assert_eq!(applied.len(), 3, "node {i}: {}", cluster.snapshot());
         assert_eq!(applied[0].payload, EntryPayload::NoOp, "node {i}");
         assert_eq!(applied[0].index, LogIndex(1), "node {i}");
-        assert_eq!(
-            applied[1].payload,
-            EntryPayload::Normal(b"x=1".to_vec()),
-            "node {i}"
-        );
+        assert_eq!(applied[1].payload, command(1, b"x=1"), "node {i}");
         assert_eq!(applied[1].index, LogIndex(2), "node {i}");
-        assert_eq!(
-            applied[2].payload,
-            EntryPayload::Normal(b"y=2".to_vec()),
-            "node {i}"
-        );
+        assert_eq!(applied[2].payload, command(2, b"y=2"), "node {i}");
         assert_eq!(applied[2].index, LogIndex(3), "node {i}");
     }
 }
@@ -440,7 +437,7 @@ fn restarted_node_does_not_vote_twice() {
         Entry {
             term: Term(1),
             index: LogIndex(2),
-            payload: EntryPayload::Normal(b"x=1".to_vec()),
+            payload: command(1, b"x=1"),
         },
     ];
     node.react_on(Message {
@@ -526,11 +523,7 @@ fn cluster_keeps_working_after_snapshots() {
     for (i, applied) in cluster.applied.iter().enumerate() {
         assert_eq!(applied.len(), 3, "node {i}: {}", cluster.snapshot());
         assert_eq!(applied[2].index, LogIndex(3), "node {i}");
-        assert_eq!(
-            applied[2].payload,
-            EntryPayload::Normal(b"y=2".to_vec()),
-            "node {i}"
-        );
+        assert_eq!(applied[2].payload, command(2, b"y=2"), "node {i}");
     }
 }
 
@@ -718,11 +711,7 @@ fn full_restart_with_only_snapshots_on_disk() {
         assert_eq!(applied.len(), 4, "node {i}: {}", cluster.snapshot());
         assert_eq!(applied[..2], before[..], "node {i}");
         assert_eq!(applied[2].index, LogIndex(3), "node {i}");
-        assert_eq!(
-            applied[3].payload,
-            EntryPayload::Normal(b"y=2".to_vec()),
-            "node {i}"
-        );
+        assert_eq!(applied[3].payload, command(2, b"y=2"), "node {i}");
     }
 }
 
@@ -760,6 +749,7 @@ fn crash_before_deleting_old_entries_does_not_apply_twice() {
             last_index: LogIndex(4),
             last_term: Term(1),
             config: three_voters(),
+            last_applied_number: BTreeMap::new(),
             data: b"data".to_vec(),
         }),
     );
@@ -889,6 +879,7 @@ fn install_snapshot(term: u64, last_index: u64, last_term: u64) -> Message {
                 last_index: LogIndex(last_index),
                 last_term: Term(last_term),
                 config: three_voters(),
+                last_applied_number: BTreeMap::new(),
                 data: b"data".to_vec(),
             },
             heartbeat_number: 1,
