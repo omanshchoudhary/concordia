@@ -10,7 +10,11 @@ impl RaftNode {
         self.current_term = Term(self.current_term.0 + 1);
         self.voted_for = Some(self.id);
         self.votes_received.clear();
-        self.votes_received.insert(self.id);
+
+        // i may be removed already, then i can still ask for votes but my own vote doesn't count
+        if self.config.voters.contains(&self.id) {
+            self.votes_received.insert(self.id);
+        }
 
         // A single-node cluster wins with its own vote.
         if self.votes_received.len() >= self.quorum_size() {
@@ -157,7 +161,11 @@ impl RaftNode {
         self.election_elapsed = 0;
         self.role = Role::PreCandidate;
         self.pre_votes_received.clear();
-        self.pre_votes_received.insert(self.id);
+
+        // same as in start_election, my own vote counts only if i am a voter
+        if self.config.voters.contains(&self.id) {
+            self.pre_votes_received.insert(self.id);
+        }
 
         // A single-node cluster already has its majority.
         if self.pre_votes_received.len() >= self.quorum_size() {

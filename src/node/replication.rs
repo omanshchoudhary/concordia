@@ -252,5 +252,22 @@ impl RaftNode {
         if majority_index > self.commit_index && is_my_term {
             self.commit_index = majority_index;
         }
+
+        for entry in self.log.iter().rev() {
+            match &entry.payload {
+                EntryPayload::Config(config) => {
+                    if entry.index <= self.commit_index {
+                        for voter in config.voters.iter() {
+                            if *voter == self.id {
+                                return;
+                            }
+                        }
+                        self.role = Role::Follower;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
     }
 }

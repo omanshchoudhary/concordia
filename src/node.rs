@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::message::{Message, MessageKind};
 use crate::ready::{HardState, Ready};
-use crate::types::{ClusterConfig, Entry, LogIndex, NodeId, Snapshot, Term};
+use crate::types::{ClusterConfig, Entry, EntryPayload, LogIndex, NodeId, Snapshot, Term};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -193,6 +193,12 @@ impl RaftNode {
         // a learner has no vote, so it never tries to become a leader
         if self.election_elapsed >= self.election_timeout
             && !self.config.learners.contains(&self.id)
+            // removed node may try only till its removal is committed
+            && (self.config.voters.contains(&self.id)
+                || self.log.iter().any(|entry| {
+                    entry.index > self.commit_index
+                        && matches!(entry.payload, EntryPayload::Config(_))
+                }))
         {
             self.start_pre_vote();
         }
